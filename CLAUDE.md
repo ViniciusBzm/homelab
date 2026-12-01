@@ -22,6 +22,7 @@ Laboratório doméstico de estudo: um **Dell Wyse 7020** (AMD GX-420CA, 6 GB nom
 6. Não remover o GNOME (ambiente gráfico de recuperação). Não instalar serviços além dos registrados em `stacks/`.
 7. Orçamento zero: nada pago. Limites: RAM < ~2 GiB para todos os containers; disco: manter `/` abaixo de 70%.
 8. Nada é **CONFIRMADO** sem evidência (comando, saída e data) num registro de marco em `docs/marcos/`.
+9. **Windows sem automação implícita (ADR-009):** não criar tarefas agendadas, serviços, processos persistentes, entradas de inicialização ou túneis permanentes no PC sem autorização explícita. A cópia externa do backup só roda sob demanda. O ICS e o Watchdog ficam mantidos provisoriamente.
 
 ## Onde está o quê
 
@@ -33,7 +34,7 @@ Laboratório doméstico de estudo: um **Dell Wyse 7020** (AMD GX-420CA, 6 GB nom
 | `scripts/server/homelab-m3-deploy.sh` | Implanta o M3 a partir de um clone do repositório |
 | `stacks/monitoring/compose.yaml` | `/opt/homelab/stacks/monitoring/` (Beszel, Uptime Kuma, socket-proxy) |
 | `scripts/windows/ics-watchdog.ps1` | `C:\ProgramData\HomeLab\` + tarefa `\HomeLab\HomeLab ICS Watchdog` (SYSTEM) |
-| `scripts/windows/pull-homelab-backup.ps1` | `%USERPROFILE%\.homelab\` + tarefa `\HomeLab\HomeLab Backup Pull` (usuário); cópias em `%USERPROFILE%\HomeLab-Backups\` |
+| `scripts/windows/pull-homelab-backup.ps1` | `%USERPROFILE%\.homelab\`; cópias em `%USERPROFILE%\HomeLab-Backups\`. **Execução manual, só quando a pessoa pedir** (tarefa `\HomeLab\HomeLab Backup Pull` desabilitada; ADR-009) |
 
 > **Atenção (Windows):** agentes que rodam dentro de apps empacotados (MSIX) veem `%LOCALAPPDATA%` virtualizado. Arquivos gravados ali não existem para tarefas agendadas. Use `%USERPROFILE%` ou `C:\ProgramData`.
 

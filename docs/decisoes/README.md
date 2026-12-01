@@ -10,3 +10,4 @@
 | [006](ADR-006-sudo-com-senha.md) | Sudo continua exigindo senha; tarefas de root em lote | Aceita |
 | [007](ADR-007-guard-concorrencia-falhas-parciais.md) | Guard com lock, recusa com pendência, reversão imediata; logs de root seguros | Proposta (PR #2) |
 | [008](ADR-008-homelab-control.md) | HomeLab Control: API read-only e painel num único contêiner | Aceita |
+| [009](ADR-009-windows-sem-automacao-implicita.md) | Windows sem automação implícita; cópia externa do backup só sob demanda | Aceita |

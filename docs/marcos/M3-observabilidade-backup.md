@@ -189,3 +189,5 @@ EXTERNAL_RESTORE_OK itens=5 2026-11-27T12:10:48-03:00
 A cópia temporária foi apagada do servidor depois do teste.
 | Reiniciar o Wyse e provar que a stack volta sozinha | **CONFIRMADO** (27/11, 12:13) |
 | Imagem completa do pendrive (Clonezilla) | **PLANEJADO** |
+
+> **Atualização (30/11/2026):** a cópia "pull" no PC passou a ser **manual, sob demanda**. A tarefa `HomeLab Backup Pull` está desabilitada (não excluída), e as cópias e scripts foram preservados. Ver [ADR-009](../decisoes/ADR-009-windows-sem-automacao-implicita.md).
