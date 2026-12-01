@@ -1,0 +1,63 @@
+Inicio: 2026-12-01T00:21:04-03:00  script=homelab-control-deploy
+
+===== 1. Pre-requisitos (somente leitura) =====
+[OK]    M3 integro: beszel beszel-agent socket-proxy uptime-kuma 
+[OK]    configuracao e chave do Kuma (arquivo protegido; conteudo nao exibido)
+[OK]    commit 9575d96c1737 (anterior: d27f73b8e0ff)
+
+===== 2. Validacao do gateway (arquivos em uso ainda intocados) =====
+[OK]    gateway.conf valido (nginx -t) com nginxinc/nginx-unprivileged:1.30.6-alpine3.24
+
+===== 3. Build e inspecao da imagem (pode levar alguns minutos) =====
+[OK]    imagem homelab-control:9575d96c1737 (279 MB): nao-root, sem ferramentas de dev, sem fixtures
+[OK]    compose.yaml e gateway.conf instalados (anteriores em /opt/homelab/stacks/control/.previous)
+
+===== 4. Subida do projeto control =====
+[OK]    homelab-control e control-gateway saudaveis
+
+===== 5. Validacao =====
+-- seis endpoints (dados reais, pelo gateway em <ip>:8088)
+  /api/health -> 200 
+  /api/v1/summary -> 200 host=ok backup=ok restore-test=ok containers=ok monitors=ok
+  /api/v1/host -> 200 host=ok
+  /api/v1/backup -> 200 backup=ok restore-test=ok
+  /api/v1/containers -> 200 containers=ok
+  /api/v1/monitors -> 200 monitors=ok
+  summary: degraded {'containers': {'total': 6, 'running': 6}, 'monitors': {'total': 9, 'up': 9, 'down': 0}} ['monitor_missing']
+-- endurecimento e limites
+homelab-control cpu=0.00% mem=29.95MiB / 160MiB pids=11
+control-gateway cpu=10.17% mem=13.56MiB / 32MiB pids=11
+-- gateway: so caminhos e parametros autorizados
+-- isolamento por nome e por IP (de dentro do Control: tudo deve falhar)
+  34 alvos testados por IP (M3, gateways das redes, IP do host na LAN, internet)
+-- monitoramento do Control pelo Kuma (rede monitoring existente, sem porta nova)
+  uptime-kuma -> control-gateway:8088/api/health: 200
+  monitores esperados ausentes no Kuma: HomeLab Control
+[OK]    endpoints, endurecimento, limites, gateway restrito, isolamento por IP e M3 intacto
+
+===== 6. Limpeza =====
+[OK]    implantado homelab-control:9575d96c1737 em <ip>:8088 (tunel: ssh -L 8088:<ip>:8088 homelab)
+Fim: 2026-12-01T00:23:15-03:00  falhas=0
+
+--- Verificacao final (2026-12-01 00:34 -03, API do HomeLab Control, somente leitura) ---
+monitores: 10 / 10 | down 0 | nao-up 0 | ausentes []
+   up push Backup diario (restic)
+   up http Beszel (painel)
+   up docker Container beszel / beszel-agent / socket-proxy
+   up dns DNS publico / ICS do Windows (DNS do gateway)
+   up http HomeLab Control   (cadastrado pela pessoa: HTTP http://control-gateway:8088/api/health; 1a verificacao 200 em 13 ms)
+   up http Internet (espelho Debian)
+   up port SSH do servidor
+resumo: ok {'containers': {'total': 6, 'running': 6}, 'monitors': {'total': 10, 'up': 10, 'down': 0}} problemas: []
+fontes: host=ok backup=ok restore-test=ok containers=ok monitors=ok
+disco (API): totalBytes 30324797440, availableBytes 20298240000, usedBytes 8460197888, usedPercent 29.5
+disco (df -B1 /): 30324797440 8460197888 20298240000 30%   -> usado e disponivel identicos; 29,5% arredonda para 30%
+
+--- Evidencias anteriores registradas nesta conclusao (verificacao de 2026-12-01 00:09 -03) ---
+Backup automatico: ok 2026-11-30T23:29:46-03:00 snapshot=00f4eaaa repo=33M (execucao recuperada pelo timer apos o boot);
+  log: "notificacao: recebida pelo Uptime Kuma (tentativa 1)".
+Nove monitores: 9/9 UP antes do cadastro do HomeLab Control (inclui o push "Backup diario").
+Persistencia apos boot: Wyse ligado em 30/11 23:15 (estava desligado desde 28/11 00:32); homelab-control e
+  control-gateway voltaram sozinhos (restart: unless-stopped), saudaveis; 6/6 conteineres; 0 units com falha.
+Relogio: os conteineres iniciados no boot exibiam "Up 3 days" -> RTC parado com o Wyse desligado (bateria CMOS);
+  NTP corrigiu a hora em seguida. Mantido como pendencia de manutencao fisica, sem automacao compensatoria.

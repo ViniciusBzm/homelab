@@ -1,6 +1,6 @@
 # M4 — HomeLab Development Platform
 
-**Estado:** M4.0 **APROVADO** (ADR-008 aceita) · M4.1 **APROVADO** · M4.2 **APROVADO** · M4.3 **APROVADO** · M4.4 **IMPLANTADO E APROVADO** em 27/11/2026 (commit `d27f73b`; evidências em `7054280`) · **Data:** 27/11/2026 · Branch `feat/m4-development-platform`
+**Estado:** M4.0 **APROVADO** (ADR-008 aceita) · M4.1 **APROVADO** · M4.2 **APROVADO** · M4.3 **APROVADO** · M4.4 **CONCLUÍDO** em 01/12/2026 (implantação final `9575d96`) · **Data:** 27/11/2026 · Branch `feat/m4-development-platform`
 
 O M4 transforma o HomeLab numa plataforma de desenvolvimento. O primeiro produto é o **HomeLab Control**: uma API própria, **somente leitura** no início, e uma interface web que mostram o estado do servidor (host, contêineres, monitores e backup). A API nasce com contratos versionados, pensando no **WristOps**, um cliente futuro que vai consumi-la.
 
@@ -248,13 +248,25 @@ Implantação controlada com `homelab-control-deploy.sh`, terminada com `falhas=
 - **Disco:** o painel mostra 33,3% de uso, contra 28% no `df`. O `statfs` conta como usados os 5% de blocos reservados ao root.
 - **Bloqueio do painel do navegador:** uma requisição foi bloqueada pelo próprio painel do navegador do app (`ERR_NETWORK_ACCESS_DENIED`), não pela API, que respondeu 200 em 8 ms. A atualização automática seguinte veio completa, e o painel mostrou "API inacessível" só naquele cartão, sem inventar dados.
 
-## Pendências de validação do M4.4 (registradas em 27/11/2026)
+## Pendências de validação do M4.4: encerradas em 01/12/2026
+
+Evidência: [`tests/evidencias/control-m44-conclusao-2026-12-01.txt`](../../tests/evidencias/control-m44-conclusao-2026-12-01.txt).
 
 | # | Pendência | Estado |
 |---|---|---|
-| 1 | Próximo backup automático (28/11, ~03:35) e confirmação do push recebido pelo Kuma | PENDENTE DE VALIDAÇÃO |
-| 2 | Retorno dos **9** monitores no Control (hoje 8/8: falta o push "Backup diário") | PENDENTE DE VALIDAÇÃO |
-| 3 | Tratamento de monitores **esperados** e ausentes no `/metrics` (hoje um monitor ausente não gera alerta) | PLANEJADO |
-| 4 | Alinhar o cálculo de disco ao `df` (descontar os blocos reservados ao root) | PLANEJADO |
-| 5 | Monitoramento do próprio HomeLab Control (por exemplo, monitor no Kuma para `/api/health`) | PLANEJADO |
-| 6 | Persistência do Control após reboot do Wyse (`restart: unless-stopped`) | PENDENTE DE VALIDAÇÃO (exige reboot autorizado) |
+| 1 | Backup automático e push ao Kuma | **CONFIRMADO**: `00f4eaaa` em 30/11 23:29; push recebido na 1ª tentativa |
+| 2 | Retorno dos 9 monitores | **CONFIRMADO**: 9/9 UP, incluindo o push "Backup diário" |
+| 3 | Monitores esperados ausentes | **CONFIRMADO**. Há uma lista configurável (`expected-monitors.txt`, `:ro`). Um ausente aparece como "Não reportado", deixa o resumo `degraded` (`monitor_missing`) e não conta como up. Observado em produção antes do cadastro do monitor do Control |
+| 4 | Disco alinhado ao `df` | **CONFIRMADO**: usado e disponível idênticos ao `df -B1` (29,5%, arredondado para os 30% do `df`); campo aditivo `usedBytes` |
+| 5 | Monitoramento do próprio Control | **CONFIRMADO**. A pessoa criou o monitor "HomeLab Control" (HTTP `http://control-gateway:8088/api/health`) pela rede `monitoring`, sem porta nova; 1ª verificação 200 em 13 ms |
+| 6 | Persistência após reboot | **CONFIRMADO**: depois do boot de 30/11 23:15, Control e gateway voltaram sozinhos e saudáveis |
+
+**Estado final (01/12/2026 00:34):**
+- monitores **10/10** UP, sem ausentes;
+- resumo `ok`, sem problemas;
+- todas as fontes `ok`;
+- 6/6 contêineres.
+
+Rollback disponível para `homelab-control:d27f73b8e0ff`.
+
+**Manutenção física pendente (fora do M4):** a bateria CMOS do Wyse deixa o relógio parado enquanto ele está desligado. O NTP corrige a hora depois do boot. Não há automação compensatória (ADR-009).
