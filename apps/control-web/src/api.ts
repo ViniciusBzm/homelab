@@ -23,7 +23,26 @@ export type EndpointKey = keyof typeof ENDPOINTS;
 export type Payload<K extends EndpointKey> = z.output<(typeof ENDPOINTS)[K]["schema"]>;
 
 /** Falha do lado do cliente (distinta do estado das fontes, que vem em meta.sources). */
-export type FetchFailure = "network" | "http" | "contract" | "timeout";
+export type FetchFailure = "network" | "http" | "contract" | "timeout" | "auth" | "rate";
+
+/** Token de leitura: so na sessao da aba (sessionStorage), nunca em cookie, URL ou localStorage. */
+const TOKEN_KEY = "hlc-token";
+export const TOKEN_FORMAT = /^hlc_[0-9a-f]{8}_[A-Za-z0-9_-]{43}$/;
+export const getToken = () => {
+  try {
+    return sessionStorage.getItem(TOKEN_KEY);
+  } catch {
+    return null;
+  }
+};
+export const setToken = (t: string | null) => {
+  try {
+    if (t) sessionStorage.setItem(TOKEN_KEY, t);
+    else sessionStorage.removeItem(TOKEN_KEY);
+  } catch {
+    /* armazenamento indisponivel: o token vale so ate recarregar */
+  }
+};
 
 export type Slot<K extends EndpointKey> = {
   /** Ultima resposta VALIDA recebida (mantida se uma atualizacao falhar). */
@@ -39,7 +58,12 @@ export async function fetchEndpoint<K extends EndpointKey>(key: K, timeoutMs = 8
   const ctrl = new AbortController();
   const timer = setTimeout(() => ctrl.abort(), timeoutMs);
   try {
-    const res = await fetch(ENDPOINTS[key].path, { signal: ctrl.signal, headers: { accept: "application/json" }, cache: "no-store" });
+    const headers: Record<string, string> = { accept: "application/json" };
+    const token = key === "health" ? null : getToken(); // /api/health e publico (Kuma)
+    if (token) headers.authorization = `Bearer ${token}`;
+    const res = await fetch(ENDPOINTS[key].path, { signal: ctrl.signal, headers, cache: "no-store", credentials: "omit" });
+    if (res.status === 401) return { ok: false, failure: "auth" };
+    if (res.status === 429) return { ok: false, failure: "rate" };
     if (!res.ok) return { ok: false, failure: "http" };
     let body: unknown;
     try {

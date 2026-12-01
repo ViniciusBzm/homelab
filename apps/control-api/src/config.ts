@@ -17,6 +17,12 @@ const EnvSchema = z.object({
   HL_CONTROL_KUMA_API_KEY_FILE: z.string().min(1).optional(),
   /** Lista dos monitores esperados (um por linha). Ausentes no /metrics = estado nao confirmado. */
   HL_CONTROL_EXPECTED_MONITORS_FILE: z.string().min(1).optional(),
+  /** Arquivo de tokens (so hashes). Sem arquivo valido, NENHUM acesso a /api/v1 (falha fechada). */
+  HL_CONTROL_TOKENS_FILE: z.string().min(1).optional(),
+  /** Requisicoes por minuto por token (o painel usa ~24/min). */
+  HL_CONTROL_RATE_LIMIT_PER_MIN: z.coerce.number().int().min(10).max(10_000).default(120),
+  /** Falhas de autenticacao por minuto por origem antes de responder 429. */
+  HL_CONTROL_AUTH_FAILURES_PER_MIN: z.coerce.number().int().min(1).max(1000).default(10),
   /** Diretorio do front-end compilado (apps/control-web/dist). Ausente = so a API. */
   HL_CONTROL_WEB_DIR: z.string().min(1).optional(),
   HL_CONTROL_BACKUP_MAX_AGE_HOURS: z.coerce.number().positive().default(26),
@@ -37,6 +43,9 @@ export type Config = {
   kumaUrl: string;
   kumaApiKeyFile: string | null;
   expectedMonitorsFile: string | null;
+  tokensFile: string | null;
+  rateLimitPerMin: number;
+  authFailuresPerMin: number;
   statfsFixture: string | null;
   webDir: string | null;
   paths: {
@@ -67,6 +76,9 @@ export function loadConfig(env: NodeJS.ProcessEnv = process.env): Config {
     kumaUrl: e.HL_CONTROL_KUMA_URL,
     kumaApiKeyFile: e.HL_CONTROL_KUMA_API_KEY_FILE ?? null,
     expectedMonitorsFile: e.HL_CONTROL_EXPECTED_MONITORS_FILE ?? null,
+    tokensFile: e.HL_CONTROL_TOKENS_FILE ?? null,
+    rateLimitPerMin: e.HL_CONTROL_RATE_LIMIT_PER_MIN,
+    authFailuresPerMin: e.HL_CONTROL_AUTH_FAILURES_PER_MIN,
     statfsFixture: e.HL_CONTROL_STATFS_FIXTURE ?? null,
     webDir: e.HL_CONTROL_WEB_DIR ? resolve(e.HL_CONTROL_WEB_DIR) : null,
     paths: {

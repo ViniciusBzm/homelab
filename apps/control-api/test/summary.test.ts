@@ -10,6 +10,7 @@ import { summarize } from "../src/sources/summary";
 import { meta } from "../src/sources/source";
 import type { AllSources } from "../src/sources/summary";
 import { isoHoursAgo, testConfig, tempRoot } from "./helpers";
+import { AUTH } from "./helpers";
 
 const ok = <T>(name: string, data: T) => ({ data, meta: meta(name, "ok", 0) });
 const base = (): AllSources & { backup: { data: NonNullable<AllSources["backup"]["data"]> }; containers: { data: NonNullable<AllSources["containers"]["data"]> }; monitors: { data: NonNullable<AllSources["monitors"]["data"]> } } => ({
@@ -111,9 +112,9 @@ describe("rotas novas (servicos simulados)", () => {
 
   it("containers, monitors e summary seguem o contrato; summary ok", async () => {
     build();
-    const c = ContainersResponseSchema.parse((await app.inject("/api/v1/containers")).json());
-    const m = MonitorsResponseSchema.parse((await app.inject("/api/v1/monitors")).json());
-    const res = await app.inject("/api/v1/summary");
+    const c = ContainersResponseSchema.parse((await app.inject({ url: "/api/v1/containers", headers: AUTH })).json());
+    const m = MonitorsResponseSchema.parse((await app.inject({ url: "/api/v1/monitors", headers: AUTH })).json());
+    const res = await app.inject({ url: "/api/v1/summary", headers: AUTH });
     const s = SummaryResponseSchema.parse(res.json());
     expect(c.data?.total).toBe(4);
     expect(m.data?.total).toBe(6);
@@ -125,7 +126,7 @@ describe("rotas novas (servicos simulados)", () => {
   it("degradacao independente: Docker fora nao afeta monitores, host e backup", async () => {
     await mocks[0]!.close();
     build();
-    const s = SummaryResponseSchema.parse((await app.inject("/api/v1/summary")).json());
+    const s = SummaryResponseSchema.parse((await app.inject({ url: "/api/v1/summary", headers: AUTH })).json());
     expect(s.data?.status).toBe("degraded");
     expect(s.meta.sources.map((x) => [x.name, x.state])).toEqual([
       ["host", "ok"],
@@ -142,7 +143,7 @@ describe("rotas novas (servicos simulados)", () => {
     mocks.push(slow);
     build({ HL_CONTROL_KUMA_URL: slow.url, HL_CONTROL_SOURCE_TIMEOUT_MS: "200" });
     const t0 = Date.now();
-    const s = SummaryResponseSchema.parse((await app.inject("/api/v1/summary")).json());
+    const s = SummaryResponseSchema.parse((await app.inject({ url: "/api/v1/summary", headers: AUTH })).json());
     expect(Date.now() - t0).toBeLessThan(1500);
     expect(s.meta.sources.find((x) => x.name === "monitors")).toMatchObject({ state: "error", error: { code: "timeout" } });
     expect(s.meta.sources.find((x) => x.name === "containers")?.state).toBe("ok");
@@ -150,9 +151,9 @@ describe("rotas novas (servicos simulados)", () => {
 
   it("idade do dado em cache cresce enquanto o cache e servido", async () => {
     build({ HL_CONTROL_CACHE_TTL_SECONDS: "60" });
-    const a = (await app.inject("/api/v1/backup")).json();
+    const a = (await app.inject({ url: "/api/v1/backup", headers: AUTH })).json();
     await new Promise((r) => setTimeout(r, 1100));
-    const b = (await app.inject("/api/v1/backup")).json();
+    const b = (await app.inject({ url: "/api/v1/backup", headers: AUTH })).json();
     expect(b.meta.sources[0].ageSeconds).toBeGreaterThan(a.meta.sources[0].ageSeconds);
     expect(b.data).toEqual(a.data);
   });

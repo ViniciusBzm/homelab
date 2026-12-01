@@ -124,6 +124,8 @@ export function issueText(i: Issue): string {
 
 export const FAILURE_TEXT: Record<string, string> = {
   network: "API inacessível",
+  auth: "Token ausente ou recusado",
+  rate: "Limite de requisições atingido",
   http: "API respondeu com erro",
   contract: "Resposta fora do contrato",
   timeout: "API não respondeu a tempo",

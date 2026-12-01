@@ -7,9 +7,12 @@ import { readFileSync } from "node:fs";
 const pkg = JSON.parse(readFileSync(new URL("./package.json", import.meta.url), "utf8"));
 const external = Object.keys(pkg.dependencies).filter((d) => !d.startsWith("@homelab/"));
 
+const p = (rel) => new URL(rel, import.meta.url).pathname.replace(/^\/([A-Za-z]:)/, "$1");
 await build({
-  entryPoints: [new URL("./src/main.ts", import.meta.url).pathname.replace(/^\/([A-Za-z]:)/, "$1")],
-  outfile: new URL("./dist/server.mjs", import.meta.url).pathname.replace(/^\/([A-Za-z]:)/, "$1"),
+  // server.mjs (API) e tokens.mjs (gestao de tokens pelo administrador)
+  entryPoints: { server: p("./src/main.ts"), tokens: p("./src/tokens-cli.ts") },
+  outdir: p("./dist"),
+  outExtension: { ".js": ".mjs" },
   bundle: true,
   platform: "node",
   target: "node22",

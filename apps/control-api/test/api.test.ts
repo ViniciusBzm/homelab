@@ -6,6 +6,7 @@ import { join } from "node:path";
 import { buildApp, CSP_API, CSP_WEB, fresh } from "../src/app";
 import { runSource } from "../src/sources/source";
 import { isoHoursAgo, testConfig, tempRoot } from "./helpers";
+import { AUTH } from "./helpers";
 
 let t: ReturnType<typeof tempRoot>;
 let app: FastifyInstance;
@@ -22,14 +23,14 @@ afterEach(async () => {
   t.cleanup();
 });
 
-const get = (url: string) => app.inject({ method: "GET", url });
+const get = (url: string) => app.inject({ method: "GET", url, headers: AUTH });
 
 describe("rotas", () => {
   it("GET /api/health", async () => {
     const res = await get("/api/health");
     expect(res.statusCode).toBe(200);
     const body = HealthResponseSchema.parse(res.json());
-    expect(body.data).toMatchObject({ status: "ok", version: "0.4.0" });
+    expect(body.data).toMatchObject({ status: "ok", version: "0.5.0" });
     expect(body.meta.sources).toEqual([]);
   });
 
@@ -105,7 +106,7 @@ describe("seguranca", () => {
     const asset = await w.inject("/assets/app-abc.js");
     expect(asset.statusCode).toBe(200);
     expect(asset.headers["content-security-policy"]).toBe(CSP_WEB);
-    const api = await w.inject("/api/v1/host");
+    const api = await w.inject({ url: "/api/v1/host", headers: AUTH });
     expect(api.headers["content-security-policy"]).toBe(CSP_API);
     expect((await w.inject({ method: "POST", url: "/" })).statusCode).toBe(404);
     expect((await w.inject("/../package.json")).statusCode).toBe(404);
@@ -117,7 +118,7 @@ describe("seguranca", () => {
       logger: false,
       sources: { host: fresh(async () => ({ data: { label: "x" } as never, meta: { name: "host", state: "ok" as const, ageSeconds: 0, error: null } })) },
     });
-    const res = await bad.inject({ method: "GET", url: "/api/v1/host" });
+    const res = await bad.inject({ method: "GET", url: "/api/v1/host", headers: AUTH });
     expect(res.statusCode).toBe(500);
     expect(res.json()).toEqual({ error: { code: "internal", message: "erro interno" } });
     await bad.close();
@@ -128,7 +129,7 @@ describe("seguranca", () => {
       logger: false,
       sources: { host: fresh(() => runSource("host", () => new Promise<never>(() => {}), 100)) },
     });
-    const res = await slow.inject({ method: "GET", url: "/api/v1/host" });
+    const res = await slow.inject({ method: "GET", url: "/api/v1/host", headers: AUTH });
     expect(res.statusCode).toBe(200);
     expect(HostResponseSchema.parse(res.json()).meta.sources[0]).toMatchObject({ state: "error", error: { code: "timeout" } });
     await slow.close();

@@ -3,6 +3,17 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { loadConfig, type Config } from "../src/config";
+import { createHash } from "node:crypto";
+
+/** Token de teste (sintetico) e seu registro: so o hash vai para o arquivo. */
+export const TEST_TOKEN = "hlc_0123abcd_" + "A".repeat(43);
+export const AUTH = { authorization: `Bearer ${TEST_TOKEN}` };
+export function writeTestTokens(dir: string, extra: object[] = []): string {
+  const f = join(dir, "tokens.json");
+  const hash = createHash("sha256").update("A".repeat(43)).digest("hex");
+  writeFileSync(f, JSON.stringify({ version: 1, tokens: [{ id: "0123abcd", name: "teste", scope: "read", hash, createdAt: "2026-12-01T00:00:00Z", revokedAt: null }, ...extra] }));
+  return f;
+}
 
 export const FIXTURES = fileURLToPath(new URL("../fixtures/root", import.meta.url));
 
@@ -30,6 +41,7 @@ export function testConfig(root: string, extra: Record<string, string> = {}): Co
     HL_CONTROL_STATFS_FIXTURE: STATFS_FIXTURE,
     HL_CONTROL_DOCKER_URL: CLOSED,
     HL_CONTROL_KUMA_URL: CLOSED,
+    HL_CONTROL_TOKENS_FILE: writeTestTokens(root),
     ...extra,
   });
 }

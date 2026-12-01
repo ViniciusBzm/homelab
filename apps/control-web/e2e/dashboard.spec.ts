@@ -2,6 +2,13 @@
 // cenarios de borda injetados com page.route (respostas da API substituidas no navegador).
 import { expect, test, type Page, type Route } from "@playwright/test";
 
+// Token sintetico do servidor de E2E (o mesmo de writeSyntheticTokens).
+const TOKEN = "hlc_00decade_" + "D".repeat(43);
+test.beforeEach(async ({ page }, info) => {
+  if (info.title.startsWith("auth:")) return;
+  await page.addInitScript((t) => sessionStorage.setItem("hlc-token", t), TOKEN);
+});
+
 const meta = (sources: object[]) => ({ apiVersion: "1", generatedAt: new Date().toISOString(), sources });
 const src = (name: string, state = "ok", ageSeconds: number | null = 0, error: object | null = null) => ({ name, state, ageSeconds, error });
 const json = (body: unknown, status = 200) => (route: Route) => route.fulfill({ status, contentType: "application/json", body: JSON.stringify(body) });
@@ -32,7 +39,7 @@ test("caminho real: painel completo, CSP restritiva e sem erros", async ({ page 
   await expect(page.getByTestId("panel-host")).toContainText("24,3%");
   await expect(page.locator("body")).not.toContainText(/FIXTURE|api\/push|fixture-kuma-key/);
 
-  const api = await page.request.get("/api/v1/host");
+  const api = await page.request.get("/api/v1/host", { headers: { authorization: `Bearer ${TOKEN}` } });
   expect(api.headers()["content-security-policy"]).toBe("default-src 'none'; frame-ancestors 'none'");
   expect(errors).toEqual([]);
 });
@@ -132,4 +139,40 @@ test("monitor esperado ausente aparece como nao reportado, sem contar como opera
   await expect(row).toHaveAttribute("data-status", "missing");
   await expect(row).toContainText("Não reportado");
   await expect(row).not.toContainText("Operacional");
+});
+
+test("auth: sem token, o painel pede o token e nao mostra dados", async ({ page }) => {
+  await page.goto("/");
+  await expect(page.getByTestId("token-gate")).toBeVisible();
+  await expect(page.getByTestId("overall")).toHaveCount(0);
+  await expect(page.locator("body")).not.toContainText("°C");
+});
+
+test("auth: token errado e recusado; token valido abre o painel", async ({ page }) => {
+  await page.goto("/");
+  await page.getByLabel("Token de acesso").fill("nao-e-token");
+  await page.getByRole("button", { name: "Entrar" }).click();
+  await expect(page.getByTestId("token-error")).toContainText("Formato");
+  await page.getByLabel("Token de acesso").fill("hlc_00decade_" + "X".repeat(43));
+  await page.getByRole("button", { name: "Entrar" }).click();
+  await expect(page.getByTestId("token-error")).toContainText("recusado");
+  await page.getByLabel("Token de acesso").fill(TOKEN);
+  await page.getByRole("button", { name: "Entrar" }).click();
+  await expect(page.getByTestId("overall-label")).toHaveText("Operacional");
+  await expect(page.locator("body")).not.toContainText(TOKEN);
+});
+
+test("auth: token revogado durante a sessao volta para a entrada, sem manter dados na tela", async ({ page }) => {
+  await page.addInitScript((t) => sessionStorage.setItem("hlc-token", t), TOKEN);
+  await page.goto("/");
+  await expect(page.getByTestId("overall-label")).toHaveText("Operacional");
+  await page.route("**/api/v1/**", (r) => r.fulfill({ status: 401, contentType: "application/json", body: JSON.stringify({ error: { code: "unauthorized", message: "autenticacao necessaria" } }) }));
+  await page.getByRole("button", { name: "Atualizar" }).click();
+  await expect(page.getByTestId("token-gate")).toBeVisible();
+  await expect(page.locator("body")).not.toContainText("°C");
+});
+
+test("auth: /api/health continua publico para o Kuma", async ({ request }) => {
+  expect((await request.get("/api/health")).status()).toBe(200);
+  expect((await request.get("/api/v1/host")).status()).toBe(401);
 });

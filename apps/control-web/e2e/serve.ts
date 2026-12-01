@@ -6,7 +6,7 @@ import { join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { buildApp } from "../../control-api/src/app";
 import { loadConfig } from "../../control-api/src/config";
-import { MOCK_KUMA_KEY, mockDocker, mockKuma } from "../../control-api/src/mock-services";
+import { MOCK_KUMA_KEY, mockDocker, mockKuma, writeSyntheticTokens } from "../../control-api/src/mock-services";
 
 const api = (p: string) => fileURLToPath(new URL(`../../control-api/${p}`, import.meta.url));
 const iso = (msAgo: number) => new Date(Date.now() - msAgo - 3 * 3_600_000).toISOString().replace(/\.\d{3}Z$/, "-03:00");
@@ -28,6 +28,8 @@ const app = buildApp(
     HL_CONTROL_DOCKER_URL: docker.url,
     HL_CONTROL_KUMA_URL: kuma.url,
     HL_CONTROL_KUMA_API_KEY_FILE: keyFile,
+    HL_CONTROL_TOKENS_FILE: writeSyntheticTokens(root),
+    HL_CONTROL_AUTH_FAILURES_PER_MIN: "1000",
     HL_CONTROL_CACHE_TTL_SECONDS: "0",
     HL_CONTROL_WEB_DIR: fileURLToPath(new URL("../dist", import.meta.url)),
   }),

@@ -1,12 +1,23 @@
 // Servidores HTTP SIMULADOS (Docker via socket-proxy e /metrics do Kuma) servindo fixtures.
 // Usados no modo de desenvolvimento e nos testes; nunca conectam aos servicos reais.
 import { createServer, type Server } from "node:http";
-import { readFileSync } from "node:fs";
+import { readFileSync, writeFileSync } from "node:fs";
+import { createHash } from "node:crypto";
+import { join } from "node:path";
 import { fileURLToPath } from "node:url";
 import type { AddressInfo } from "node:net";
 
 export const HTTP_FIXTURES = fileURLToPath(new URL("../fixtures/http/", import.meta.url));
 export const MOCK_KUMA_KEY = "fixture-kuma-key-0001";
+/** Token SINTETICO (desenvolvimento/testes): grava so o hash, como em producao. */
+export const SYNTHETIC_TOKEN = "hlc_00decade_" + "D".repeat(43);
+export function writeSyntheticTokens(dir: string): string {
+  const f = join(dir, "tokens.json");
+  const hash = createHash("sha256").update("D".repeat(43)).digest("hex");
+  writeFileSync(f, JSON.stringify({ version: 1, tokens: [{ id: "00decade", name: "desenvolvimento", scope: "read", hash, createdAt: "2026-12-01T00:00:00Z", revokedAt: null }] }));
+  return f;
+}
+
 
 export type Mock = { url: string; server: Server; close: () => Promise<void> };
 

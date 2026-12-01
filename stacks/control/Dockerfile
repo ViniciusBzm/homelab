@@ -43,6 +43,7 @@ ENV NODE_ENV=production \
 WORKDIR /app
 COPY --from=prod-deps --chown=root:root /src/node_modules ./node_modules
 COPY --from=build --chown=root:root /src/apps/control-api/dist/server.mjs ./server.mjs
+COPY --from=build --chown=root:root /src/apps/control-api/dist/tokens.mjs ./tokens.mjs
 COPY --from=build --chown=root:root /src/apps/control-web/dist ./web
 USER node
 EXPOSE 8088

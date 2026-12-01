@@ -3,11 +3,15 @@ import { IconRefresh, IconShield } from "./icons";
 import { BackupPanel, ContainersPanel, HostPanel, IssuesPanel, MonitorsPanel } from "./panels";
 import { Badge, Dot } from "./ui";
 import { useDashboard } from "./useDashboard";
+import { getToken, setToken } from "./api";
+import { TokenGate } from "./TokenGate";
 
 const HERO_RING = { ok: "ring-ok/30 from-ok/10", warn: "ring-warn/30 from-warn/10", bad: "ring-bad/40 from-bad/12", info: "ring-info/30 from-info/10", mute: "ring-ink-600 from-ink-800/40" } as const;
 
 export function App() {
-  const { state, now, nextAt, refresh } = useDashboard();
+  const { state, now, nextAt, refresh, needsToken } = useDashboard();
+  // Sem token valido, nenhum dado e exibido (nem o ultimo recebido): so a entrada do token.
+  if (needsToken) return <TokenGate rejected={getToken() !== null} onSubmit={() => void refresh()} />;
   const summary = state.summary;
   const view = overallView(summary.last?.data, summary.failure !== null, summary.receivedAt === null ? null : Math.floor((now - summary.receivedAt) / 1000));
   const refreshing = Object.values(state).some((s) => s.loading);
@@ -41,6 +45,16 @@ export function App() {
               className="inline-flex items-center gap-1.5 rounded-lg bg-ink-800 px-3 py-1.5 text-xs font-medium text-ink-100 ring-1 ring-ink-700 transition hover:bg-ink-700 focus-visible:outline-2 focus-visible:outline-accent disabled:opacity-60"
             >
               <IconRefresh spin={refreshing} /> Atualizar
+            </button>
+            <button
+              type="button"
+              onClick={() => {
+                setToken(null);
+                window.location.reload();
+              }}
+              className="rounded-lg px-2.5 py-1.5 text-xs font-medium text-ink-400 ring-1 ring-ink-700 transition hover:text-ink-100 focus-visible:outline-2 focus-visible:outline-accent"
+            >
+              Sair
             </button>
           </div>
         </header>

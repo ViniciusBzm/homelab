@@ -44,7 +44,9 @@ export function useDashboard() {
     };
   }, [refresh]);
 
-  return { state, now, nextAt, refresh };
+  // Token necessario: algum endpoint de dados recusou (401) ou nao ha token na sessao.
+  const needsToken = Object.entries(state).some(([k, s]) => k !== "health" && s.failure === "auth");
+  return { state, now, nextAt, refresh, needsToken };
 }
 
 /** Idade do dado da fonte somada ao tempo desde que a resposta chegou ao navegador. */

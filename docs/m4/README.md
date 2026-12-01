@@ -1,6 +1,6 @@
 # M4 — HomeLab Development Platform
 
-**Estado:** M4.0 **APROVADO** (ADR-008 aceita) · M4.1 **APROVADO** · M4.2 **APROVADO** · M4.3 **APROVADO** · M4.4 **CONCLUÍDO** em 01/12/2026 (implantação final `9575d96`) · **Data:** 27/11/2026 · Branch `feat/m4-development-platform`
+**Estado:** M4.0 **APROVADO** (ADR-008 aceita) · M4.1 **APROVADO** · M4.2 **APROVADO** · M4.3 **APROVADO** · M4.4 **CONCLUÍDO** em 01/12/2026 (implantação final `9575d96`) · M4.5 **IMPLEMENTADO LOCALMENTE**, em revisão (não implantado) · **Data:** 27/11/2026 · Branch `feat/m4-development-platform`
 
 O M4 transforma o HomeLab numa plataforma de desenvolvimento. O primeiro produto é o **HomeLab Control**: uma API própria, **somente leitura** no início, e uma interface web que mostram o estado do servidor (host, contêineres, monitores e backup). A API nasce com contratos versionados, pensando no **WristOps**, um cliente futuro que vai consumi-la.
 
@@ -270,3 +270,45 @@ Evidência: [`tests/evidencias/control-m44-conclusao-2026-12-01.txt`](../../test
 Rollback disponível para `homelab-control:d27f73b8e0ff`.
 
 **Manutenção física pendente (fora do M4):** a bateria CMOS do Wyse deixa o relógio parado enquanto ele está desligado. O NTP corrige a hora depois do boot. Não há automação compensatória (ADR-009).
+
+## M4.5: autenticação e acesso seguro (01/12/2026). Só no ambiente local, NÃO implantado
+
+**Tokens Bearer individuais, escopo somente leitura**
+- **Formato:** `hlc_<id>_<segredo>`, com segredo aleatório de 256 bits. O id (8 hex) é público e aparece em logs e listagens.
+- **Armazenamento:** o arquivo de tokens (JSON, `0600`, gravação atômica) guarda **só o SHA-256 do segredo**. A comparação é em tempo constante.
+- **Falha fechada:** sem arquivo de tokens, ou com arquivo inválido, nenhum token é aceito.
+- **Revogação imediata:** o arquivo é relido a quente; a revogação vale em até ~2 s, sem reiniciar a API.
+- **CLI** (`tokens.mjs`, empacotada na imagem, executada pelo administrador):
+  - `create <nome>` mostra o token **uma única vez**, no terminal;
+  - `list` mostra id, nome e estado, sem hash;
+  - `revoke <id>`.
+
+**Aplicação na API**
+- A autenticação vale pela **rota casada**: toda `/api/v1/*` exige token. Variações de caminho não encontram rota de dados sem autenticação.
+- **Respostas:** 401 idêntico para token ausente, inválido ou revogado (sem oráculo), com `WWW-Authenticate: Bearer`. Métodos de escrita continuam inexistentes.
+- **Públicos:** `/api/health` (usado pelo Kuma) e os arquivos estáticos do painel, que não contêm dados.
+- **Rate limit em memória:**
+  - 120 req/min por token (o painel usa ~24);
+  - 120/min por origem nas rotas públicas;
+  - 10 falhas de autenticação/min por origem → 429 com `Retry-After`.
+- **Logs:** o cabeçalho `Authorization` é censurado; só o id público do token é registrado.
+
+**Painel**
+- Sem token válido, mostra **apenas** a tela de entrada do token, no mesmo estilo, e nenhum dado, nem os anteriores.
+- O token fica em `sessionStorage` (descartado ao fechar a aba) e vai como `Authorization: Bearer`, sem cookie.
+- O botão "Sair" limpa o token.
+
+**Contratos v1:** inalterados, com códigos de erro novos `unauthorized`, `forbidden` e `rate_limited`.
+
+**Testes:** 102 Vitest (incluindo 13 de autenticação: autorizado, não autorizado, revogado, logs, limites e concorrência) e 13 E2E (incluindo 4 de autenticação).
+- O E2E revelou uma **corrida** na primeira carga do arquivo de tokens, com requisições paralelas recusadas. Corrigida com carga única compartilhada, e coberta por teste.
+
+**Transporte criptografado:** ver a [ADR-010](../decisoes/ADR-010-tls-gateway-ca-privada.md) (proposta): TLS no `control-gateway`, com CA privada e validação de certificado sempre ativa.
+
+**Pendente, com autorização:**
+- implantar no Wyse:
+  - arquivo de tokens montado `:ro` no contêiner;
+  - o deploy passa a validar com um token de teste;
+- TLS (ADR-010);
+- exposição na LAN;
+- decisão de rede para o WristOps.

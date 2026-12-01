@@ -23,9 +23,11 @@ import { collectContainers } from "./sources/containers";
 import { collectHost, type StatfsFn } from "./sources/host";
 import { collectMonitors } from "./sources/monitors";
 import { cached, withCacheAge, type SourceResult } from "./sources/source";
+import { RateLimiter } from "./auth/rate-limit";
+import { TokenStore } from "./auth/tokens";
 import { summarize } from "./sources/summary";
 
-export const VERSION = "0.4.0";
+export const VERSION = "0.5.0";
 
 /** CSP da API (JSON): nada pode ser carregado. */
 export const CSP_API = "default-src 'none'; frame-ancestors 'none'";
@@ -73,10 +75,13 @@ export function defaultSources(cfg: Config): Sources {
 
 const apiError = (code: string, message: string) => ({ error: { code, message } });
 
-export function buildApp(cfg: Config, opts: { sources?: Partial<Sources>; logger?: boolean } = {}): FastifyInstance {
+export function buildApp(cfg: Config, opts: { sources?: Partial<Sources>; logger?: boolean | object; tokenStore?: TokenStore } = {}): FastifyInstance {
   const src: Sources = { ...defaultSources(cfg), ...opts.sources };
   const app = Fastify({
-    logger: opts.logger === false ? false : { level: "info", redact: ["req.headers.authorization", "req.headers.cookie"] },
+    logger:
+      opts.logger === false
+        ? false
+        : { level: "info", redact: { paths: ["req.headers.authorization", "req.headers.cookie", "headers.authorization"], censor: "[oculto]" }, ...(typeof opts.logger === "object" ? opts.logger : {}) },
     exposeHeadRoutes: true,
   });
 
@@ -120,6 +125,39 @@ export function buildApp(cfg: Config, opts: { sources?: Partial<Sources>; logger
     reply.header("referrer-policy", "no-referrer");
     reply.header("content-security-policy", isApi ? CSP_API : CSP_WEB);
     if (isApi || !/\/assets\//.test(req.url)) reply.header("cache-control", "no-store");
+  });
+
+  // ---- Autenticacao (Bearer, escopo read) + limites. Aplicada pela ROTA casada: toda rota /api/v1/*
+  // exige token; /api/health (Kuma) e os arquivos do painel sao publicos e nao contem dados.
+  const tokens = opts.tokenStore ?? new TokenStore(cfg.tokensFile);
+  const perToken = new RateLimiter(cfg.rateLimitPerMin, 60_000);
+  const perOrigin = new RateLimiter(cfg.rateLimitPerMin, 60_000);
+  const authFailures = new RateLimiter(cfg.authFailuresPerMin, 60_000);
+  const tooMany = (reply: FastifyReply, wait: number) =>
+    reply.code(429).header("retry-after", String(wait)).send(apiError("rate_limited", "muitas requisicoes"));
+
+  app.addHook("onRequest", async (req, reply) => {
+    const route = req.routeOptions.url ?? "";
+    if (!route.startsWith("/api/v1/")) {
+      const wait = perOrigin.hit(req.ip);
+      if (wait) return tooMany(reply, wait);
+      return;
+    }
+    if (authFailures.blocked(req.ip)) return tooMany(reply, 60);
+    const who = await tokens.verify(req.headers.authorization);
+    if (!who) {
+      authFailures.hit(req.ip);
+      req.log.warn({ route }, "acesso negado: token ausente, invalido ou revogado");
+      return reply.code(401).header("www-authenticate", 'Bearer realm="homelab-control"').send(apiError("unauthorized", "autenticacao necessaria"));
+    }
+    if (who.scope !== "read" || (req.method !== "GET" && req.method !== "HEAD")) {
+      return reply.code(403).send(apiError("forbidden", "escopo somente leitura"));
+    }
+    const wait = perToken.hit(who.id);
+    if (wait) return tooMany(reply, wait);
+    // Logs da requisicao passam a citar so o id publico do token.
+    req.log = req.log.child({ token: who.id });
+    reply.log = req.log;
   });
 
   if (cfg.webDir) {
