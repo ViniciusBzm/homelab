@@ -49,6 +49,7 @@ t_control_stack_isolada_e_endurecida() {
   grep -q 'internal: true' "$c" || fail "rede interna ausente"
   grep -q 'cap_drop: \[ALL\]' "$c" && grep -q 'read_only: true' "$c" && grep -q 'no-new-privileges:true' "$c" || fail "endurecimento ausente"
   grep -q 'homelab-backup.status:ro' "$c" && grep -q 'homelab-restore-test.status:ro' "$c" || fail "status nao montados :ro"
+  grep -q 'expected-monitors.txt:/etc/homelab-control/expected-monitors.txt:ro' "$c" || fail "lista de monitores esperados nao montada :ro"
   grep -v '^\s*#' "$c" | grep -qE 'restic|docker.sock|/var/backups:' && fail "montagem alem dos arquivos de status"
   grep -q 'location = /containers/json' "$g" && grep -q 'all=1' "$g" || fail "gateway sem lista restrita do Docker"
   [ "$(grep -cE '^\s*proxy_pass \$' "$g")" = 3 ] || fail "gateway com proxies inesperados"

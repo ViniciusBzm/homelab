@@ -25,7 +25,7 @@ import { collectMonitors } from "./sources/monitors";
 import { cached, withCacheAge, type SourceResult } from "./sources/source";
 import { summarize } from "./sources/summary";
 
-export const VERSION = "0.3.0";
+export const VERSION = "0.4.0";
 
 /** CSP da API (JSON): nada pode ser carregado. */
 export const CSP_API = "default-src 'none'; frame-ancestors 'none'";
@@ -67,7 +67,7 @@ export function defaultSources(cfg: Config): Sources {
       cfg.cacheTtlMs * 3,
     ),
     containers: cached(() => collectContainers({ dockerUrl: cfg.dockerUrl, timeoutMs: t }), cfg.cacheTtlMs),
-    monitors: cached(() => collectMonitors({ kumaUrl: cfg.kumaUrl, apiKeyFile: cfg.kumaApiKeyFile, timeoutMs: t }), cfg.cacheTtlMs * 3),
+    monitors: cached(() => collectMonitors({ kumaUrl: cfg.kumaUrl, apiKeyFile: cfg.kumaApiKeyFile, expectedFile: cfg.expectedMonitorsFile, timeoutMs: t }), cfg.cacheTtlMs * 3),
   };
 }
 

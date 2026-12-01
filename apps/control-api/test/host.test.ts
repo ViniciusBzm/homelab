@@ -22,9 +22,22 @@ describe("parsers do host", () => {
     expect(fn).toThrow(expect.objectContaining({ state: "invalid" }));
   });
 
-  it("disco: calcula pelo statfs e devolve null em erro ou valores absurdos", async () => {
-    expect(await measureDisk("x", async () => ({ blocks: 100, bavail: 25, bsize: 4096 }))).toEqual({ totalBytes: 409600, availableBytes: 102400, usedPercent: 75 });
-    expect(await measureDisk("x", async () => ({ blocks: 0, bavail: 0, bsize: 4096 }))).toBeNull();
+  it("disco: igual ao df (reservados nao contam como uso; Use% arredondado para cima)", async () => {
+    // Valores reais do Wyse em 01/12/2026: stat -f / => blocos 7403515 livres 5339272 disponiveis 4956860 (4 KiB);
+    // df --output=size,used,avail,pcent -B1 / => 30324797440 8455139328 20303298560 30%.
+    const wyse = { blocks: 7403515, bfree: 5339272, bavail: 4956860, bsize: 4096 };
+    const d = await measureDisk("x", async () => wyse);
+    expect(d?.usedBytes).toBe(8_455_139_328); // = "used" do df
+    expect(d?.availableBytes).toBe(20_303_298_560); // = "avail" do df
+    expect(d?.totalBytes).toBe(30_324_797_440); // = "size" do df
+    expect(d?.usedPercent).toBe(29.5);
+    expect(Math.ceil(d!.usedPercent)).toBe(30); // = "30%" do df
+    // Sem reservados, coincide com o calculo simples.
+    expect(await measureDisk("x", async () => ({ blocks: 100, bfree: 25, bavail: 25, bsize: 4096 }))).toEqual({ totalBytes: 409600, availableBytes: 102400, usedBytes: 307200, usedPercent: 75 });
+    // Com 5% reservados: 25% livres para o usuario, mas o uso e 70/(70+25) = 73,7%, nao 75%.
+    expect((await measureDisk("x", async () => ({ blocks: 100, bfree: 30, bavail: 25, bsize: 4096 })))?.usedPercent).toBe(73.7);
+    expect(await measureDisk("x", async () => ({ blocks: 100, bfree: 20, bavail: 25, bsize: 4096 }))).toBeNull();
+    expect(await measureDisk("x", async () => ({ blocks: 0, bfree: 0, bavail: 0, bsize: 4096 }))).toBeNull();
     expect(await measureDisk("x", async () => Promise.reject(new Error("x")))).toBeNull();
   });
 });
@@ -35,7 +48,7 @@ describe("collectHost", () => {
   const opts = (root: string) => ({
     label: "homelab-demo",
     timeoutMs: 2000,
-    statfs: async () => ({ blocks: 1000, bavail: 720, bsize: 4096 }),
+    statfs: async () => ({ blocks: 1000, bfree: 760, bavail: 720, bsize: 4096 }),
     paths: {
       loadavg: join(root, "proc", "loadavg"),
       meminfo: join(root, "proc", "meminfo"),
@@ -50,7 +63,7 @@ describe("collectHost", () => {
     t = tempRoot();
     const r = await collectHost(opts(t.root));
     expect(r.meta).toMatchObject({ name: "host", state: "ok", ageSeconds: 0, error: null });
-    expect(r.data).toMatchObject({ label: "homelab-demo", cpuCount: 4, uptimeSeconds: 86400, disk: { usedPercent: 28 } });
+    expect(r.data).toMatchObject({ label: "homelab-demo", cpuCount: 4, uptimeSeconds: 86400, disk: { usedPercent: 25, usedBytes: 240 * 4096 } });
     expect(r.data?.temperatures).toEqual([
       { sensor: "k10temp", celsius: 51 },
       { sensor: "radeon", celsius: 53.5 },

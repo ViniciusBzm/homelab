@@ -156,3 +156,38 @@ describe("monitors", () => {
     expect(readFileSync(HTTP_FIXTURES + "docker-containers.json", "utf8")).toMatch(/FIXTURE-SECRET-LABEL/);
   });
 });
+
+describe("monitores esperados", () => {
+  const expFile = (lines: string) => {
+    const f = join(mkdtempSync(join(tmpdir(), "hl-exp-")), "expected");
+    writeFileSync(f, lines);
+    return f;
+  };
+
+  it("todos presentes: missing vazio", async () => {
+    const m = await track(mockKuma());
+    const r = await collectMonitors({ kumaUrl: m.url, apiKeyFile: keyFile(), expectedFile: HTTP_FIXTURES + "../expected-monitors.txt", timeoutMs: 2000 });
+    expect(r.meta.state).toBe("ok");
+    expect(r.data?.missing).toEqual([]);
+  });
+
+  it("esperado ausente: listado em missing, sem virar monitor nem contar como up", async () => {
+    const m = await track(mockKuma());
+    const r = await collectMonitors({ kumaUrl: m.url, apiKeyFile: keyFile(), expectedFile: expFile("# lista\nBeszel (painel)\nHomeLab Control\n\nHomeLab Control\n"), timeoutMs: 2000 });
+    expect(r.data?.missing).toEqual(["HomeLab Control"]);
+    expect(r.data?.monitors.some((x) => x.name === "HomeLab Control")).toBe(false);
+    expect(r.data).toMatchObject({ total: 6, up: 6 });
+  });
+
+  it("sem lista configurada: missing ausente (comportamento anterior)", async () => {
+    const m = await track(mockKuma());
+    const r = await collectMonitors({ kumaUrl: m.url, apiKeyFile: keyFile(), timeoutMs: 2000 });
+    expect(r.data && "missing" in r.data).toBe(false);
+  });
+
+  it("lista configurada mas ausente ou invalida: fonte indisponivel (nada e presumido)", async () => {
+    const m = await track(mockKuma());
+    expect((await collectMonitors({ kumaUrl: m.url, apiKeyFile: keyFile(), expectedFile: join(tmpdir(), "nao-existe-exp"), timeoutMs: 2000 })).meta).toMatchObject({ state: "missing", error: { code: "not_found" } });
+    expect((await collectMonitors({ kumaUrl: m.url, apiKeyFile: keyFile(), expectedFile: expFile("# so comentario\n"), timeoutMs: 2000 })).meta.state).toBe("invalid");
+  });
+});

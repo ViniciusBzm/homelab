@@ -74,6 +74,12 @@ describe("summarize: estados nao confirmados nunca viram ok", () => {
     expect(summarize(s).status).toBe("degraded");
   });
 
+  it("monitor esperado ausente = degraded (service_warning monitor_missing)", () => {
+    const s = base();
+    s.monitors.data.missing = ["HomeLab Control"];
+    expect(summarize(s)).toMatchObject({ status: "degraded", issues: [{ kind: "service_warning", source: "monitors", code: "monitor_missing", subject: "HomeLab Control" }] });
+  });
+
   it("conteiner iniciando = degraded", () => {
     const s = base();
     s.containers.data.containers[0]!.health = "starting";

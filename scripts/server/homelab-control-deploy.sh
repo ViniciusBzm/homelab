@@ -66,6 +66,10 @@ PREV_TAG=$(cd_env_get "$ENVF" CONTROL_TAG)
 cd_image_pinned "$NODE_IMAGE" || hl_die "NODE_IMAGE sem versao fixa: '$NODE_IMAGE'" 3
 cd_image_pinned "$GATEWAY_IMAGE" || hl_die "GATEWAY_IMAGE sem versao fixa: '$GATEWAY_IMAGE'" 3
 msg=$(cd_check_secret "$SECRET" "$CTR_UID") || hl_die "$msg" 3
+# Lista de monitores esperados: arquivo comum do root, nao gravavel por outros e nao vazio
+# (sem ela o bind mount criaria um diretorio no lugar do arquivo).
+hl_require_secure_file "$DIR/expected-monitors.txt"
+grep -qvE '^\s*(#|$)' "$DIR/expected-monitors.txt" || hl_die "expected-monitors.txt sem nenhum monitor" 3
 hl_ok "configuracao e chave do Kuma (arquivo protegido; conteudo nao exibido)"
 if ss -Htln "sport = :$PORT" | grep -q . && ! docker ps --format '{{.Names}}' | grep -qx control-gateway; then
   hl_die "porta $PORT ocupada por outro processo" 1
@@ -200,6 +204,11 @@ lan=$(ip -4 route get 1.1.1.1 2>/dev/null | sed -n 's/.* src \([0-9.]*\).*/\1/p'
 targets="$targets 1.1.1.1:443"
 n=0; for t in $targets; do n=$((n+1)); r=$(tcp "${t%:*}" "${t##*:}"); [ "$r" = ERR ] || { echo "  ALCANCAVEL: $t"; ok=0; }; done
 echo "  $n alvos testados por IP (M3, gateways das redes, IP do host na LAN, internet)"
+echo "-- monitoramento do Control pelo Kuma (rede monitoring existente, sem porta nova)"
+kh=$(docker exec uptime-kuma node -e "fetch('http://control-gateway:8088/api/health',{signal:AbortSignal.timeout(3000)}).then(r=>console.log(r.status),()=>console.log('ERR'))" 2>/dev/null)
+echo "  uptime-kuma -> control-gateway:8088/api/health: $kh"; chk [ "$kh" = 200 ]
+miss=$(curl -s -m 10 "http://127.0.0.1:$PORT/api/v1/monitors" | python3 -c "import json,sys; d=json.load(sys.stdin)['data'] or {}; print(', '.join(d.get('missing') or []) or 'nenhum')" 2>/dev/null)
+echo "  monitores esperados ausentes no Kuma: $miss"
 chk [ "$(m3_fingerprint)" = "$M3_BEFORE" ]
 [ "$ok" = 1 ] && hl_ok "endpoints, endurecimento, limites, gateway restrito, isolamento por IP e M3 intacto" || rollback
 

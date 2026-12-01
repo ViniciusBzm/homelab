@@ -37,6 +37,8 @@ export function summarize(s: AllSources): Summary {
       if (m.status === "down") fail("monitors", "monitor_down", m.name);
       else if (m.status !== "up") warn("monitors", `monitor_${m.status}`, m.name);
     }
+    // Esperado e ausente na fonte: estado nao confirmado (nunca contado como saudavel).
+    for (const name of ms.missing ?? []) warn("monitors", "monitor_missing", name);
     if (ms.total === 0) warn("monitors", "no_monitors", null);
     if (ms.skipped > 0) warn("monitors", "incomplete_data", null);
   }

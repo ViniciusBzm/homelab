@@ -1,0 +1,8 @@
+# Monitores esperados no Uptime Kuma (um nome por linha, exatamente como no Kuma).
+# Copie para /opt/homelab/stacks/control/expected-monitors.txt (root, 0644) e ajuste.
+Beszel (painel)
+SSH do servidor
+Internet (espelho Debian)
+DNS publico
+Backup diario (restic)
+Container beszel

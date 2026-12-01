@@ -80,7 +80,7 @@ export function HostPanel({ slot, now }: { slot: Slot<"host">; now: number }) {
               </div>
               <Usage label="Memória" used={h.memory.totalBytes - h.memory.availableBytes} total={h.memory.totalBytes} percent={h.memory.usedPercent} />
               {h.disk ? (
-                <Usage label="Armazenamento (/)" used={h.disk.totalBytes - h.disk.availableBytes} total={h.disk.totalBytes} percent={h.disk.usedPercent} />
+                <Usage label="Armazenamento (/)" used={h.disk.usedBytes ?? h.disk.totalBytes - h.disk.availableBytes} total={h.disk.totalBytes} percent={h.disk.usedPercent} />
               ) : (
                 <p className="text-xs text-ink-400">Armazenamento: não foi possível medir.</p>
               )}
@@ -201,21 +201,23 @@ export function MonitorsPanel({ slot, now }: { slot: Slot<"monitors">; now: numb
       <SourceBody
         slot={slot}
         source="monitors"
-        render={(m) =>
-          m.total === 0 ? (
+        render={(m) => {
+          const missing = m.missing ?? [];
+          const expectedTotal = m.total + missing.length;
+          return expectedTotal === 0 ? (
             <Empty tone="warn" title="Nenhum monitor informado" detail="A fonte respondeu sem monitores; a disponibilidade não pode ser confirmada." />
           ) : (
             <div>
               <div className="mb-3 flex items-baseline justify-between">
                 <p className="tabular text-xs text-ink-400">
-                  <span className={`text-lg font-semibold ${m.up === m.total ? "text-ok" : m.down > 0 ? "text-bad" : "text-warn"}`} data-testid="monitors-up">
-                    {m.up}/{m.total}
+                  <span className={`text-lg font-semibold ${m.up === expectedTotal ? "text-ok" : m.down > 0 ? "text-bad" : "text-warn"}`} data-testid="monitors-up">
+                    {m.up}/{expectedTotal}
                   </span>{" "}
                   operacionais
                 </p>
                 <p className="tabular text-xs text-ink-400">
                   {m.down > 0 && <span className="text-bad">{m.down} fora · </span>}
-                  {m.notUp > 0 && <span className="text-warn">{m.notUp} não confirmado(s)</span>}
+                  {m.notUp + missing.length > 0 && <span className="text-warn">{m.notUp + missing.length} não confirmado(s)</span>}
                 </p>
               </div>
               <ul className="grid gap-1.5 sm:grid-cols-2">
@@ -236,10 +238,21 @@ export function MonitorsPanel({ slot, now }: { slot: Slot<"monitors">; now: numb
                     </li>
                   );
                 })}
+                {missing.map((name) => (
+                  <li key={`ausente:${name}`} data-testid="monitor-row" data-status="missing" className="flex items-center justify-between gap-2 rounded-lg bg-ink-850 px-3 py-2 ring-1 ring-ink-800">
+                    <span className="flex min-w-0 items-center gap-2">
+                      <Dot tone="mute" />
+                      <span className="truncate text-sm text-ink-100" title={name}>
+                        {name}
+                      </span>
+                    </span>
+                    <span className="text-[11px] font-medium text-mute">Não reportado</span>
+                  </li>
+                ))}
               </ul>
             </div>
-          )
-        }
+          );
+        }}
       />
     </Card>
   );

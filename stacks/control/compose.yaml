@@ -54,10 +54,13 @@ services:
       HL_CONTROL_DOCKER_URL: http://control-gateway:8081
       HL_CONTROL_KUMA_URL: http://control-gateway:8082
       HL_CONTROL_KUMA_API_KEY_FILE: /run/secrets/kuma_api_key
+      HL_CONTROL_EXPECTED_MONITORS_FILE: /etc/homelab-control/expected-monitors.txt
     volumes:
       # Somente os dois arquivos de status (0644), nunca o repositorio restic, a senha ou o export.
       - /var/backups/homelab-backup.status:/var/backups/homelab-backup.status:ro
       - /var/backups/homelab-restore-test.status:/var/backups/homelab-restore-test.status:ro
+      # Lista dos monitores esperados (fora do Git; root 0644). Ausente no Kuma = "nao reportado".
+      - ./expected-monitors.txt:/etc/homelab-control/expected-monitors.txt:ro
     secrets: [kuma_api_key]
     tmpfs:
       - /tmp:size=16m,mode=1777

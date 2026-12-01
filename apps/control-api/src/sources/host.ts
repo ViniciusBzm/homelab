@@ -62,15 +62,23 @@ export async function readTemperatures(hwmonDir: string): Promise<HostSnapshot["
   return out;
 }
 
-export type StatfsFn = (path: string) => Promise<{ blocks: number | bigint; bavail: number | bigint; bsize: number | bigint }>;
+export type StatfsFn = (path: string) => Promise<{ blocks: number | bigint; bfree: number | bigint; bavail: number | bigint; bsize: number | bigint }>;
 
+/**
+ * Disco como o df: usado = blocos - livres; Use% = usado / (usado + disponivel ao usuario), arredondado
+ * para cima. Os blocos reservados ao root (livres, mas fora de "disponivel") nao contam como uso.
+ */
 export async function measureDisk(path: string, statfs: StatfsFn = fsStatfs): Promise<HostSnapshot["disk"]> {
   try {
     const s = await statfs(path);
-    const totalBytes = Number(s.blocks) * Number(s.bsize);
-    const availableBytes = Number(s.bavail) * Number(s.bsize);
-    if (!(totalBytes > 0) || availableBytes > totalBytes) return null;
-    return { totalBytes, availableBytes, usedPercent: pct(totalBytes, availableBytes) };
+    const bs = Number(s.bsize);
+    const blocks = Number(s.blocks);
+    const free = Number(s.bfree);
+    const avail = Number(s.bavail);
+    if (!(blocks > 0) || !(bs > 0) || free > blocks || avail > free) return null;
+    const used = blocks - free;
+    const usedPercent = used + avail > 0 ? Math.min(100, Math.ceil((used / (used + avail)) * 1000) / 10) : 0;
+    return { totalBytes: blocks * bs, availableBytes: avail * bs, usedBytes: used * bs, usedPercent };
   } catch {
     return null;
   }

@@ -29,7 +29,7 @@ test("caminho real: painel completo, CSP restritiva e sem erros", async ({ page 
   await expect(page.getByTestId("no-issues")).toBeVisible();
   await expect(page.getByTestId("backup-run").getByTestId("run-result")).toHaveText("OK");
   await expect(page.getByTestId("panel-host")).toContainText("51,0 °C");
-  await expect(page.getByTestId("panel-host")).toContainText("28,0%");
+  await expect(page.getByTestId("panel-host")).toContainText("24,3%");
   await expect(page.locator("body")).not.toContainText(/FIXTURE|api\/push|fixture-kuma-key/);
 
   const api = await page.request.get("/api/v1/host");
@@ -119,4 +119,17 @@ test("layout responsivo em tela de celular", async ({ page }) => {
   await expect(page.getByTestId("overall-label")).toHaveText("Operacional");
   const overflow = await page.evaluate(() => document.documentElement.scrollWidth - document.documentElement.clientWidth);
   expect(overflow).toBeLessThanOrEqual(0);
+});
+
+test("monitor esperado ausente aparece como nao reportado, sem contar como operacional", async ({ page }) => {
+  await page.route("**/api/v1/monitors", json({
+    data: { total: 1, up: 1, down: 0, notUp: 0, skipped: 0, missing: ["HomeLab Control"], monitors: [{ name: "A ok", type: "http", status: "up" }] },
+    meta: meta([src("monitors")]),
+  }));
+  await page.goto("/");
+  await expect(page.getByTestId("monitors-up")).toHaveText("1/2");
+  const row = page.getByTestId("monitor-row").filter({ hasText: "HomeLab Control" });
+  await expect(row).toHaveAttribute("data-status", "missing");
+  await expect(row).toContainText("Não reportado");
+  await expect(row).not.toContainText("Operacional");
 });

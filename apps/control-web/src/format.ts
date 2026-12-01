@@ -95,6 +95,7 @@ const ISSUE_TEXT: Record<string, string> = {
   monitor_pending: "Monitor pendente",
   monitor_maintenance: "Monitor em manutenção",
   monitor_unknown: "Monitor com estado desconhecido",
+  monitor_missing: "Monitor esperado não reportado pelo Kuma",
   no_monitors: "Nenhum monitor informado",
   incomplete_data: "Dados incompletos da fonte",
   backup_failed: "Último backup falhou",

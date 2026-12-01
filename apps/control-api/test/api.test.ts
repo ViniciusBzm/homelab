@@ -29,7 +29,7 @@ describe("rotas", () => {
     const res = await get("/api/health");
     expect(res.statusCode).toBe(200);
     const body = HealthResponseSchema.parse(res.json());
-    expect(body.data).toMatchObject({ status: "ok", version: "0.3.0" });
+    expect(body.data).toMatchObject({ status: "ok", version: "0.4.0" });
     expect(body.meta.sources).toEqual([]);
   });
 
