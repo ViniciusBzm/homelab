@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useRef, useState } from "react";
-import { ENDPOINTS, fetchEndpoint, type EndpointKey, type Slot } from "./api";
+import { ENDPOINTS, fetchEndpoint, getToken, setToken, type EndpointKey, type Slot } from "./api";
 
 export const REFRESH_MS = 15_000;
 const KEYS = Object.keys(ENDPOINTS) as EndpointKey[];
@@ -9,22 +9,46 @@ export type Dashboard = { [K in EndpointKey]: Slot<K> };
 const empty = (): Dashboard =>
   Object.fromEntries(KEYS.map((k) => [k, { last: null, receivedAt: null, failure: null, loading: true }])) as unknown as Dashboard;
 
-/** Busca os seis endpoints em paralelo a cada 15 s; mantem o ultimo dado valido e registra a falha. */
+const PROTECTED = KEYS.filter((k) => k !== "health");
+const cleared = { last: null, receivedAt: null, failure: null, loading: false };
+
+/**
+ * Busca os endpoints em paralelo a cada 15 s; mantem o ultimo dado valido e registra a falha.
+ * Sem token (ou com token recusado): NENHUMA consulta protegida e feita (so o health publico) e os
+ * dados anteriores sao apagados da memoria ate um novo token ser informado.
+ */
 export function useDashboard() {
   const [state, setState] = useState<Dashboard>(empty);
   const [now, setNow] = useState(() => Date.now());
   const [nextAt, setNextAt] = useState(() => Date.now() + REFRESH_MS);
+  const [needsToken, setNeedsToken] = useState(() => !getToken());
+  const [rejected, setRejected] = useState(false);
   const busy = useRef(false);
+  const locked = useRef(needsToken);
+
+  const lock = useCallback((wasRejected: boolean) => {
+    locked.current = true;
+    setToken(null);
+    setRejected(wasRejected);
+    setNeedsToken(true);
+    setState((s) => ({ ...s, ...Object.fromEntries(PROTECTED.map((k) => [k, cleared])) }) as Dashboard);
+  }, []);
 
   const refresh = useCallback(async () => {
     if (busy.current) return;
     busy.current = true;
-    setState((s) => Object.fromEntries(KEYS.map((k) => [k, { ...s[k], loading: true }])) as unknown as Dashboard);
-    const results = await Promise.all(KEYS.map((k) => fetchEndpoint(k)));
+    const keys = locked.current ? (["health"] as EndpointKey[]) : KEYS;
+    setState((s) => ({ ...s, ...Object.fromEntries(keys.map((k) => [k, { ...s[k], loading: true }])) }) as Dashboard);
+    const results = await Promise.all(keys.map((k) => fetchEndpoint(k)));
     const at = Date.now();
+    if (keys.some((k, i) => k !== "health" && !results[i]!.ok && (results[i] as { failure: string }).failure === "auth")) {
+      busy.current = false;
+      lock(true);
+      return;
+    }
     setState((s) => {
       const next = { ...s } as Record<EndpointKey, Slot<EndpointKey>>;
-      KEYS.forEach((k, i) => {
+      keys.forEach((k, i) => {
         const r = results[i]!;
         next[k] = r.ok ? { last: r.data, receivedAt: at, failure: null, loading: false } : { ...s[k], failure: r.failure, loading: false };
       });
@@ -32,7 +56,14 @@ export function useDashboard() {
     });
     setNextAt(Date.now() + REFRESH_MS);
     busy.current = false;
-  }, []);
+  }, [lock]);
+
+  /** Novo token informado na tela de entrada: libera as consultas e atualiza ja. */
+  const unlock = useCallback(() => {
+    locked.current = false;
+    setNeedsToken(false);
+    void refresh();
+  }, [refresh]);
 
   useEffect(() => {
     void refresh();
@@ -44,9 +75,7 @@ export function useDashboard() {
     };
   }, [refresh]);
 
-  // Token necessario: algum endpoint de dados recusou (401) ou nao ha token na sessao.
-  const needsToken = Object.entries(state).some(([k, s]) => k !== "health" && s.failure === "auth");
-  return { state, now, nextAt, refresh, needsToken };
+  return { state, now, nextAt, refresh, needsToken, rejected, unlock };
 }
 
 /** Idade do dado da fonte somada ao tempo desde que a resposta chegou ao navegador. */

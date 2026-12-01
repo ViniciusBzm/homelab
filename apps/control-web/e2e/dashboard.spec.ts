@@ -176,3 +176,32 @@ test("auth: /api/health continua publico para o Kuma", async ({ request }) => {
   expect((await request.get("/api/health")).status()).toBe(200);
   expect((await request.get("/api/v1/host")).status()).toBe(401);
 });
+
+test("auth: na tela de token, nenhuma consulta protegida e feita (polling suspenso)", async ({ page }) => {
+  test.setTimeout(40_000);
+  const protectedCalls: string[] = [];
+  page.on("request", (r) => r.url().includes("/api/v1/") && protectedCalls.push(r.url()));
+  await page.goto("/");
+  await expect(page.getByTestId("token-gate")).toBeVisible();
+  await page.waitForTimeout(16_500); // mais de um ciclo de atualizacao (15 s)
+  expect(protectedCalls).toEqual([]);
+});
+
+test("auth: token recusado apaga os dados e suspende as consultas", async ({ page }) => {
+  test.setTimeout(40_000);
+  await page.addInitScript((t) => sessionStorage.setItem("hlc-token", t), TOKEN);
+  await page.goto("/");
+  await expect(page.getByTestId("overall-label")).toHaveText("Operacional");
+  let after = 0;
+  await page.route("**/api/v1/**", (r) => {
+    after++;
+    return r.fulfill({ status: 401, contentType: "application/json", body: JSON.stringify({ error: { code: "unauthorized", message: "autenticacao necessaria" } }) });
+  });
+  await page.getByRole("button", { name: "Atualizar" }).click();
+  await expect(page.getByTestId("token-gate")).toBeVisible();
+  await expect(page.getByTestId("token-error")).toContainText("recusado");
+  expect(await page.evaluate(() => sessionStorage.getItem("hlc-token"))).toBeNull();
+  const n = after;
+  await page.waitForTimeout(16_500);
+  expect(after).toBe(n); // nada mais consultado depois da recusa
+});

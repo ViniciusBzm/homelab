@@ -81,6 +81,31 @@ describe("tokens: geracao, hash e verificacao", () => {
     expect(results.every((r) => r?.name === "painel")).toBe(true);
   });
 
+  it("CLI serializada: criacoes e revogacoes simultaneas nao se perdem", async () => {
+    const f = join(tmp(), "tokens.json");
+    const created = await Promise.all(Array.from({ length: 12 }, (_, i) => cli(f, "create", `cliente-${i}`)));
+    expect(created.every((c) => c.code === 0)).toBe(true);
+    const ids = (await readTokenFile(f)).tokens.map((t) => t.id);
+    expect(new Set(ids).size).toBe(12);
+    const extra = Array.from({ length: 6 }, (_, i) => cli(f, "create", `novo-${i}`));
+    const revokes = ids.slice(0, 6).map((id) => cli(f, "revoke", id));
+    await Promise.all([...extra, ...revokes]);
+    const after = (await readTokenFile(f)).tokens;
+    expect(after).toHaveLength(18);
+    expect(after.filter((t) => t.revokedAt !== null).map((t) => t.id).sort()).toEqual(ids.slice(0, 6).sort());
+  });
+
+  it("substituicao atomica do arquivo e sempre percebida (inode novo)", async () => {
+    const dir = tmp();
+    const f = join(dir, "tokens.json");
+    const token = (await cli(f, "create", "a")).lines.find((l) => TOKEN_RE.test(l))!;
+    const store = new TokenStore(f, 0);
+    expect(await store.verify(`Bearer ${token}`)).not.toBeNull();
+    const id = (await readTokenFile(f)).tokens[0]!.id;
+    await cli(f, "revoke", id); // grava via temporario + rename, imediatamente
+    expect(await store.verify(`Bearer ${token}`)).toBeNull();
+  });
+
   it("rate limiter: janela fixa, Retry-After e liberacao", () => {
     let t = 0;
     const rl = new RateLimiter(2, 60_000, () => t);
@@ -173,10 +198,31 @@ describe("API autenticada", () => {
     expect(Number(r.headers["retry-after"])).toBeGreaterThan(0);
   });
 
-  it("tentativas falhas por origem: 429 depois do limite, mesmo com token valido", async () => {
+  it("tentativas invalidas recebem 429 apos o limite, mas NAO bloqueiam um token valido", async () => {
     build({ HL_CONTROL_AUTH_FAILURES_PER_MIN: "3" });
     for (let i = 0; i < 3; i++) expect((await app.inject({ url: "/api/v1/host" })).statusCode).toBe(401);
-    expect((await app.inject({ url: "/api/v1/host", headers: AUTH })).statusCode).toBe(429);
+    expect((await app.inject({ url: "/api/v1/host" })).statusCode).toBe(429);
+    expect((await app.inject({ url: "/api/v1/host", headers: AUTH })).statusCode).toBe(200);
+  });
+
+  it("healthcheck fica fora de autenticacao e de limites", async () => {
+    build({ HL_CONTROL_RATE_LIMIT_PER_MIN: "10", HL_CONTROL_AUTH_FAILURES_PER_MIN: "1" });
+    for (let i = 0; i < 3; i++) await app.inject({ url: "/api/v1/host" });
+    for (let i = 0; i < 30; i++) expect((await app.inject({ url: "/api/health" })).statusCode).toBe(200);
+  });
+
+  it("origem real so via gateway confiavel; X-Forwarded-For de outro remetente e ignorado", async () => {
+    build({ HL_CONTROL_TRUSTED_PROXY: "10.88.0.2", HL_CONTROL_AUTH_FAILURES_PER_MIN: "2" });
+    const via = (client: string, remote = "10.88.0.2") => app.inject({ url: "/api/v1/host", remoteAddress: remote, headers: { "x-forwarded-for": client } });
+    // Atras do gateway: cada cliente tem seu proprio contador.
+    expect((await via("192.0.2.10")).statusCode).toBe(401);
+    expect((await via("192.0.2.10")).statusCode).toBe(401);
+    expect((await via("192.0.2.10")).statusCode).toBe(429);
+    expect((await via("192.0.2.20")).statusCode).toBe(401);
+    // Remetente nao confiavel: o cabecalho forjado nao cria origens novas (contador do proprio IP).
+    expect((await via("198.51.100.1", "10.88.0.9")).statusCode).toBe(401);
+    expect((await via("198.51.100.2", "10.88.0.9")).statusCode).toBe(401);
+    expect((await via("198.51.100.3", "10.88.0.9")).statusCode).toBe(429);
   });
 
   it("o token nunca aparece nos logs (nem em acesso negado)", async () => {

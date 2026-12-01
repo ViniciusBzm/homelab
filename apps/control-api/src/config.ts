@@ -23,6 +23,8 @@ const EnvSchema = z.object({
   HL_CONTROL_RATE_LIMIT_PER_MIN: z.coerce.number().int().min(10).max(10_000).default(120),
   /** Falhas de autenticacao por minuto por origem antes de responder 429. */
   HL_CONTROL_AUTH_FAILURES_PER_MIN: z.coerce.number().int().min(1).max(1000).default(10),
+  /** IP (ou lista) do proxy confiavel para X-Forwarded-For. Em producao: o IP fixo do control-gateway. */
+  HL_CONTROL_TRUSTED_PROXY: z.string().regex(/^[0-9a-fA-F.:/,]{2,200}$/).optional(),
   /** Diretorio do front-end compilado (apps/control-web/dist). Ausente = so a API. */
   HL_CONTROL_WEB_DIR: z.string().min(1).optional(),
   HL_CONTROL_BACKUP_MAX_AGE_HOURS: z.coerce.number().positive().default(26),
@@ -46,6 +48,7 @@ export type Config = {
   tokensFile: string | null;
   rateLimitPerMin: number;
   authFailuresPerMin: number;
+  trustedProxy: string | null;
   statfsFixture: string | null;
   webDir: string | null;
   paths: {
@@ -79,6 +82,7 @@ export function loadConfig(env: NodeJS.ProcessEnv = process.env): Config {
     tokensFile: e.HL_CONTROL_TOKENS_FILE ?? null,
     rateLimitPerMin: e.HL_CONTROL_RATE_LIMIT_PER_MIN,
     authFailuresPerMin: e.HL_CONTROL_AUTH_FAILURES_PER_MIN,
+    trustedProxy: e.HL_CONTROL_TRUSTED_PROXY ?? null,
     statfsFixture: e.HL_CONTROL_STATFS_FIXTURE ?? null,
     webDir: e.HL_CONTROL_WEB_DIR ? resolve(e.HL_CONTROL_WEB_DIR) : null,
     paths: {

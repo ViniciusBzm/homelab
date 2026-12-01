@@ -40,9 +40,16 @@ t_control_env_set_seguro() {
 
 t_control_stack_isolada_e_endurecida() {
   local c="$REPO/stacks/control/compose.yaml" g="$REPO/stacks/control/gateway.conf" d="$REPO/stacks/control/Dockerfile"
-  grep -q '"127.0.0.1:8088:8088"' "$c" || fail "porta nao restrita a 127.0.0.1"
+  grep -q '"127.0.0.1:8088:8087"' "$c" || fail "porta nao restrita a 127.0.0.1"
+  grep -q 'tokens:/etc/homelab-control/tokens:ro' "$c" || fail "diretorio de tokens nao montado :ro"
+  grep -q 'HL_CONTROL_TRUSTED_PROXY: 10.88.0.2' "$c" || fail "proxy confiavel nao fixado"
+  grep -q 'listen 10.88.1.2:8087' "$g" && grep -q 'allow 10.88.1.1' "$g" || fail "API autenticada fora do listener restrito"
+  blk=$(sed -n '/listen 8088;/,/^}/p' "$g")
+  grep -q 'location = /api/health' <<< "$blk" && grep -q 'location / { return 403; }' <<< "$blk" || fail "listener 8088 nao restrito ao health"
+  grep -q 'proxy_set_header X-Forwarded-For $remote_addr' "$g" || fail "X-Forwarded-For nao sobrescrito"
   [ "$(grep -cE '^\s+- "[0-9.]*:?[0-9]+:[0-9]+"' "$c")" = 1 ] || fail "mais de uma porta publicada"
-  awk '/^  homelab-control:/,/^secrets:/' "$c" | grep -q 'networks: \[control_internal\]' || fail "control deve ficar so na rede interna"
+  ctl=$(awk '/^  homelab-control:/,/^secrets:/' "$c")
+  grep -q 'control_internal: { ipv4_address: 10.88.0.3 }' <<< "$ctl" && ! grep -qE 'control_edge|monitoring' <<< "$ctl" || fail "control deve ficar so na rede interna"
   awk '/^  homelab-control:/,/^secrets:/' "$c" | grep -q 'ports:' && fail "control nao pode publicar portas"
   grep -q 'inhibit_ipv4: "true"' "$c" || fail "rede interna com IP do host"
   awk '/^  homelab-control:/,/^secrets:/' "$c" | grep -q monitoring && fail "control nao pode entrar na rede monitoring"
@@ -52,7 +59,7 @@ t_control_stack_isolada_e_endurecida() {
   grep -q 'expected-monitors.txt:/etc/homelab-control/expected-monitors.txt:ro' "$c" || fail "lista de monitores esperados nao montada :ro"
   grep -v '^\s*#' "$c" | grep -qE 'restic|docker.sock|/var/backups:' && fail "montagem alem dos arquivos de status"
   grep -q 'location = /containers/json' "$g" && grep -q 'all=1' "$g" || fail "gateway sem lista restrita do Docker"
-  [ "$(grep -cE '^\s*proxy_pass \$' "$g")" = 3 ] || fail "gateway com proxies inesperados"
+  [ "$(grep -cE '^\s*proxy_pass \$' "$g")" = 4 ] || fail "gateway com proxies inesperados"
   grep -q '^USER node' "$d" || fail "imagem nao roda como node"
   grep -q 'rm -rf /usr/local/lib/node_modules/npm' "$d" || fail "npm nao removido da imagem final"
 }

@@ -30,8 +30,11 @@ services:
     tmpfs:
       - /tmp:size=8m,mode=1777
     ports:
-      - "127.0.0.1:8088:8088"
-    networks: [control_internal, control_edge, monitoring]
+      - "127.0.0.1:8088:8087"   # painel + API autenticada, so pelo tunel SSH (listener 10.88.1.2:8087)
+    networks:
+      control_internal: { ipv4_address: 10.88.0.2 }
+      control_edge: { ipv4_address: 10.88.1.2 }
+      monitoring: {}           # aqui o gateway so responde GET /api/health (porta 8088)
     healthcheck:
       test: ["CMD", "wget", "-q", "-O", "/dev/null", "http://127.0.0.1:8080/healthz"]
       interval: 30s
@@ -55,16 +58,23 @@ services:
       HL_CONTROL_KUMA_URL: http://control-gateway:8082
       HL_CONTROL_KUMA_API_KEY_FILE: /run/secrets/kuma_api_key
       HL_CONTROL_EXPECTED_MONITORS_FILE: /etc/homelab-control/expected-monitors.txt
+      # Tokens: diretorio exclusivo montado :ro; a CLI troca o arquivo atomicamente (rename).
+      HL_CONTROL_TOKENS_FILE: /etc/homelab-control/tokens/tokens.json
+      # Unico proxy confiavel para X-Forwarded-For: o IP fixo do gateway na rede interna.
+      HL_CONTROL_TRUSTED_PROXY: 10.88.0.2
     volumes:
       # Somente os dois arquivos de status (0644), nunca o repositorio restic, a senha ou o export.
       - /var/backups/homelab-backup.status:/var/backups/homelab-backup.status:ro
       - /var/backups/homelab-restore-test.status:/var/backups/homelab-restore-test.status:ro
       # Lista dos monitores esperados (fora do Git; root 0644). Ausente no Kuma = "nao reportado".
       - ./expected-monitors.txt:/etc/homelab-control/expected-monitors.txt:ro
+      # Tokens (so hashes; 0700/0600, dono uid 1000). Somente leitura para a API.
+      - ./tokens:/etc/homelab-control/tokens:ro
     secrets: [kuma_api_key]
     tmpfs:
       - /tmp:size=16m,mode=1777
-    networks: [control_internal]
+    networks:
+      control_internal: { ipv4_address: 10.88.0.3 }
     mem_limit: 160m
     cpus: 0.5
     pids_limit: 64
@@ -76,11 +86,15 @@ secrets:
 networks:
   control_edge:
     name: control_edge
+    ipam:
+      config: [{ subnet: 10.88.1.0/29, gateway: 10.88.1.1 }]
   control_internal:
     name: control_internal
     internal: true
     driver_opts:
       com.docker.network.bridge.inhibit_ipv4: "true"
+    ipam:
+      config: [{ subnet: 10.88.0.0/29 }]
   monitoring:
     name: monitoring
     external: true

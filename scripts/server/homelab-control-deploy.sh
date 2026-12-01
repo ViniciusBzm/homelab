@@ -113,7 +113,7 @@ else
        for t in npm npx corepack yarn; do command -v $t >/dev/null && exit 12; done
        for m in tsx esbuild vite vitest @playwright typescript; do [ -e /app/node_modules/$m ] && exit 13; done
        [ -z "$(find /app \( -name fixtures -o -name "*.ts" \) -not -path "*/node_modules/*" | head -1)" ] || exit 14
-       [ -f /app/server.mjs ] && [ -f /app/web/index.html ] || exit 15'; then
+       [ -f /app/server.mjs ] && [ -f /app/web/index.html ] && [ -f /app/tokens.mjs ] || exit 15'; then
     hl_ok "imagem homelab-control:$TAG ($(docker image inspect -f '{{.Size}}' "homelab-control:$TAG" | awk '{printf "%.0f MB", $1/1e6}')): nao-root, sem ferramentas de dev, sem fixtures"
   else abort "imagem reprovada na inspecao (codigo $?)"; fi
   install -m 0644 -o root -g root "$REPO/stacks/control/compose.yaml" "$DIR/compose.yaml"
@@ -122,10 +122,18 @@ else
 fi
 
 # ------------------------------------------------------------------ 4
+VT=""; VID=""
+# CLI de tokens num conteiner efemero (sem rede, raiz somente leitura, uid 1000). Saida nunca vai ao log.
+tokens_cli() { docker run --rm --network none --read-only --cap-drop ALL --security-opt no-new-privileges:true \
+  --user 1000:1000 -v "$DIR/tokens:/t" --entrypoint node "homelab-control:$1" tokens.mjs /t/tokens.json "${@:2}"; }
+revoke_validation() { [ -n "$VID" ] && tokens_cli "$TAG" revoke "$VID" >/dev/null 2>&1 && echo "token de validacao $VID revogado"; VT=""; VID=""; }
+
 rollback() {
   hl_section "ROLLBACK"
+  revoke_validation
   restore_files
   if [ -n "$PREV_TAG" ] && [ -f "$DIR/compose.yaml" ] && docker image inspect "homelab-control:$PREV_TAG" >/dev/null 2>&1; then
+    docker compose -p control down --remove-orphans >/dev/null 2>&1
     "${COMPOSE[@]}" up -d --remove-orphans && echo "voltou para homelab-control:$PREV_TAG" || echo "ROLLBACK FALHOU: verifique manualmente"
   else
     docker compose -p control down --remove-orphans && echo "sem versao anterior: projeto control removido" || echo "ROLLBACK FALHOU: verifique manualmente"
@@ -139,6 +147,10 @@ rollback() {
 hl_section "4. Subida do projeto control"
 [ "$MODE" = --rollback ] || { [ -n "$PREV_TAG" ] && [ "$PREV_TAG" != "$TAG" ] && cd_env_set "$ENVF" PREVIOUS_TAG "$PREV_TAG"; }
 cd_env_set "$ENVF" CONTROL_TAG "$TAG" || rollback
+# Diretorio exclusivo de tokens (so hashes), dono uid 1000, montado :ro na API.
+[ -d "$DIR/tokens" ] || install -d -m 0700 -o "$CTR_UID" -g "$CTR_UID" "$DIR/tokens"
+# Redes com sub-rede fixa (IPs fixos do gateway): recriar o projeto control (o M3 nao e tocado).
+docker compose -p control down --remove-orphans >/dev/null 2>&1
 "${COMPOSE[@]}" up -d --remove-orphans || rollback
 for i in $(seq 1 40); do
   st=$(docker inspect -f '{{.State.Health.Status}}' homelab-control 2>/dev/null)
@@ -155,13 +167,29 @@ chk() { if "$@"; then :; else echo "  reprovado: $*"; ok=0; fi; }
 probe() { docker exec homelab-control node -e "fetch('$1',{method:'${2:-GET}',signal:AbortSignal.timeout(3000)}).then(r=>console.log(r.status),()=>console.log('ERR'))" 2>/dev/null; }
 tcp() { docker exec homelab-control node -e "const s=require('net').connect({host:'$1',port:$2});s.setTimeout(2000);s.on('connect',()=>{console.log('OPEN');s.destroy()});s.on('timeout',()=>{console.log('ERR');s.destroy()});s.on('error',()=>console.log('ERR'))" 2>/dev/null; }
 
-echo "-- seis endpoints (dados reais, pelo gateway em 127.0.0.1:$PORT)"
-for ep in api/health api/v1/summary api/v1/host api/v1/backup api/v1/containers api/v1/monitors; do
-  code=$(curl -s -o /run/hl-ep.json -w '%{http_code}' -m 10 "http://127.0.0.1:$PORT/$ep"); chk [ "$code" = 200 ]
-  echo "  /$ep -> $code $(python3 -c "import json; d=json.load(open('/run/hl-ep.json')); print(' '.join(s['name']+'='+s['state'] for s in d['meta']['sources']))" 2>/dev/null)"
+# Autenticacao: imagens com tokens.mjs exigem token; cria um token de VALIDACAO temporario (revogado no fim).
+AUTH=0
+if docker run --rm --network none --entrypoint sh "homelab-control:$TAG" -c 'test -f /app/tokens.mjs' 2>/dev/null; then
+  AUTH=1
+  out=$(tokens_cli "$TAG" create "validacao-$(date +%Y%m%d%H%M%S)" 2>/dev/null)
+  VT=$(grep -oE 'hlc_[0-9a-f]{8}_[A-Za-z0-9_-]{43}' <<< "$out" | head -1); unset out
+  VID=${VT:4:8}
+  if [ -n "$VT" ]; then echo "-- token de validacao criado (id $VID; valor nao exibido)"; else echo "  falha ao criar token de validacao"; ok=0; fi
+fi
+# curl autenticado: o token vai por arquivo de configuracao (nunca na linha de comando nem no log).
+curlt() { curl -s -K <(printf 'header = "Authorization: Bearer %s"\n' "$VT") "$@"; }
+
+echo "-- seis endpoints com dados reais (tunel: 127.0.0.1:$PORT -> gateway:8087)"
+code=$(curl -s -o /dev/null -w '%{http_code}' -m 10 "http://127.0.0.1:$PORT/api/health"); chk [ "$code" = 200 ]
+echo "  /api/health (publico) -> $code"
+for ep in api/v1/summary api/v1/host api/v1/backup api/v1/containers api/v1/monitors; do
+  c0=n/a
+  if [ "$AUTH" = 1 ]; then c0=$(curl -s -o /dev/null -w '%{http_code}' -m 10 "http://127.0.0.1:$PORT/$ep"); chk [ "$c0" = 401 ]; fi
+  code=$(curlt -o /run/hl-ep.json -w '%{http_code}' -m 10 "http://127.0.0.1:$PORT/$ep"); chk [ "$code" = 200 ]
+  echo "  /$ep -> sem token $c0 | com token $code $(python3 -c "import json; d=json.load(open('/run/hl-ep.json')); print(' '.join(s['name']+'='+s['state'] for s in d['meta']['sources']))" 2>/dev/null)"
 done
 rm -f /run/hl-ep.json
-sum=$(curl -s -m 10 "http://127.0.0.1:$PORT/api/v1/summary")
+sum=$(curlt -m 10 "http://127.0.0.1:$PORT/api/v1/summary")
 for s in host backup restore-test containers monitors; do
   chk python3 -c "import json,sys; d=json.loads(sys.argv[1]); m={x['name']:x['state'] for x in d['meta']['sources']}; sys.exit(m.get('$s') not in ('ok','stale'))" "$sum"
 done
@@ -181,9 +209,11 @@ for u in 'http://control-gateway:8081/containers/json' 'http://control-gateway:8
          'http://control-gateway:8081/containers/json?all=0' 'http://control-gateway:8081/containers/socket-proxy/json' \
          'http://control-gateway:8081/version' 'http://control-gateway:8081/info' 'http://control-gateway:8081/networks' \
          'http://control-gateway:8082/metrics?x=1' 'http://control-gateway:8082/api/push/x' 'http://control-gateway:8082/' \
-         'http://control-gateway:8080/'; do
+         'http://control-gateway:8088/api/v1/host' 'http://control-gateway:8088/'; do
   chk [ "$(probe "$u")" = 403 ]
 done
+# Listeners presos a outras interfaces: inalcancaveis a partir do Control.
+for u in 'http://control-gateway:8080/healthz' 'http://10.88.1.2:8087/'; do chk [ "$(probe "$u")" = ERR ]; done
 chk [ "$(probe 'http://control-gateway:8081/containers/json?all=1' POST)" = 403 ]
 chk [ "$(probe 'http://control-gateway:8082/metrics' DELETE)" = 403 ]
 
@@ -204,13 +234,19 @@ lan=$(ip -4 route get 1.1.1.1 2>/dev/null | sed -n 's/.* src \([0-9.]*\).*/\1/p'
 targets="$targets 1.1.1.1:443"
 n=0; for t in $targets; do n=$((n+1)); r=$(tcp "${t%:*}" "${t##*:}"); [ "$r" = ERR ] || { echo "  ALCANCAVEL: $t"; ok=0; }; done
 echo "  $n alvos testados por IP (M3, gateways das redes, IP do host na LAN, internet)"
-echo "-- monitoramento do Control pelo Kuma (rede monitoring existente, sem porta nova)"
-kh=$(docker exec uptime-kuma node -e "fetch('http://control-gateway:8088/api/health',{signal:AbortSignal.timeout(3000)}).then(r=>console.log(r.status),()=>console.log('ERR'))" 2>/dev/null)
+echo "-- rede monitoring: o Kuma alcanca SO o healthcheck (a API autenticada nao fica em HTTP para outros conteineres)"
+kprobe() { docker exec uptime-kuma node -e "fetch('$1',{signal:AbortSignal.timeout(3000)}).then(r=>console.log(r.status),()=>console.log('ERR'))" 2>/dev/null; }
+kh=$(kprobe http://control-gateway:8088/api/health)
 echo "  uptime-kuma -> control-gateway:8088/api/health: $kh"; chk [ "$kh" = 200 ]
-miss=$(curl -s -m 10 "http://127.0.0.1:$PORT/api/v1/monitors" | python3 -c "import json,sys; d=json.load(sys.stdin)['data'] or {}; print(', '.join(d.get('missing') or []) or 'nenhum')" 2>/dev/null)
+for u in http://control-gateway:8088/api/v1/host http://control-gateway:8088/ 'http://control-gateway:8088/api/health?x=1'; do chk [ "$(kprobe "$u")" = 403 ]; done
+for u in http://control-gateway:8087/ 'http://control-gateway:8081/containers/json?all=1' http://control-gateway:8082/metrics http://control-gateway:8080/healthz http://homelab-control:8088/api/health; do
+  chk [ "$(kprobe "$u")" = ERR ]
+done
+miss=$(curlt -m 10 "http://127.0.0.1:$PORT/api/v1/monitors" | python3 -c "import json,sys; d=json.load(sys.stdin)['data'] or {}; print(', '.join(d.get('missing') or []) or 'nenhum')" 2>/dev/null)
 echo "  monitores esperados ausentes no Kuma: $miss"
 chk [ "$(m3_fingerprint)" = "$M3_BEFORE" ]
-[ "$ok" = 1 ] && hl_ok "endpoints, endurecimento, limites, gateway restrito, isolamento por IP e M3 intacto" || rollback
+[ "$ok" = 1 ] && hl_ok "endpoints (com e sem token), endurecimento, limites, gateway restrito, isolamento por IP, health-only na monitoring e M3 intacto" || rollback
+revoke_validation
 
 # ------------------------------------------------------------------ 6
 hl_section "6. Limpeza"
@@ -218,5 +254,7 @@ keep="$TAG $(cd_env_get "$ENVF" PREVIOUS_TAG)"
 for img in $(docker images homelab-control --format '{{.Tag}}'); do
   if ! grep -qw -- "$img" <<< "$keep"; then docker rmi -f "homelab-control:$img" >/dev/null && echo "removida homelab-control:$img"; fi
 done
-hl_ok "implantado homelab-control:$TAG em 127.0.0.1:$PORT (tunel: ssh -L $PORT:127.0.0.1:$PORT homelab)"
+hl_ok "implantado homelab-control:$TAG em 127.0.0.1:$PORT (tunel: ssh -L <porta-local>:127.0.0.1:$PORT homelab)"
+[ "$AUTH" = 1 ] && echo "Token do painel (exibido UMA vez; rodar numa janela visivel):
+  sudo docker run --rm --network none --read-only --cap-drop ALL --user 1000:1000 -v $DIR/tokens:/t --entrypoint node homelab-control:$TAG tokens.mjs /t/tokens.json create painel"
 hl_finish

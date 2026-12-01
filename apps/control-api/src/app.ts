@@ -83,6 +83,9 @@ export function buildApp(cfg: Config, opts: { sources?: Partial<Sources>; logger
         ? false
         : { level: "info", redact: { paths: ["req.headers.authorization", "req.headers.cookie", "headers.authorization"], censor: "[oculto]" }, ...(typeof opts.logger === "object" ? opts.logger : {}) },
     exposeHeadRoutes: true,
+    // Origem real do cliente: SO o gateway (IP fixo) e confiavel para X-Forwarded-For. De qualquer
+    // outro remetente o cabecalho e ignorado (sem falsificacao de origem no rate limit).
+    trustProxy: cfg.trustedProxy ?? false,
   });
 
   // Leitura das fontes ja com a idade do cache somada.
@@ -138,16 +141,19 @@ export function buildApp(cfg: Config, opts: { sources?: Partial<Sources>; logger
 
   app.addHook("onRequest", async (req, reply) => {
     const route = req.routeOptions.url ?? "";
+    // Healthcheck (Kuma e Docker) fica fora de autenticacao E de limites: independente de tudo.
+    if (route === "/api/health") return;
     if (!route.startsWith("/api/v1/")) {
       const wait = perOrigin.hit(req.ip);
       if (wait) return tooMany(reply, wait);
       return;
     }
-    if (authFailures.blocked(req.ip)) return tooMany(reply, 60);
     const who = await tokens.verify(req.headers.authorization);
     if (!who) {
-      authFailures.hit(req.ip);
+      // Tentativas invalidas so atrasam QUEM erra: um token valido nunca e barrado por falhas alheias.
+      const wait = authFailures.hit(req.ip);
       req.log.warn({ route }, "acesso negado: token ausente, invalido ou revogado");
+      if (wait) return tooMany(reply, wait);
       return reply.code(401).header("www-authenticate", 'Bearer realm="homelab-control"').send(apiError("unauthorized", "autenticacao necessaria"));
     }
     if (who.scope !== "read" || (req.method !== "GET" && req.method !== "HEAD")) {

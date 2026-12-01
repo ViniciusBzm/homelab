@@ -3,7 +3,7 @@
 // Guardado: apenas o SHA-256 do segredo (o segredo tem 256 bits: hash lento nao acrescenta seguranca).
 // O token completo so existe na saida do comando "create"; nunca em logs, arquivos ou respostas.
 import { createHash, randomBytes, timingSafeEqual } from "node:crypto";
-import { readFile, rename, stat, writeFile, chmod } from "node:fs/promises";
+import { chmod, open, readFile, rename, stat, unlink, writeFile } from "node:fs/promises";
 import { z } from "zod";
 
 export const TOKEN_RE = /^hlc_([0-9a-f]{8})_([A-Za-z0-9_-]{43})$/;
@@ -51,6 +51,39 @@ export async function writeTokenFile(path: string, data: TokenFile): Promise<voi
   await rename(tmp, path);
 }
 
+/**
+ * Alteracao SERIALIZADA do arquivo (trava exclusiva "<arquivo>.lock"): le, altera e grava dentro da
+ * trava, entao criacoes e revogacoes simultaneas nunca se perdem. Trava orfa (> 30 s) e descartada.
+ */
+export async function updateTokenFile<T>(path: string, mutate: (data: TokenFile) => T, timeoutMs = 10_000): Promise<T> {
+  const lock = `${path}.lock`;
+  const deadline = Date.now() + timeoutMs;
+  for (;;) {
+    try {
+      const fh = await open(lock, "wx", 0o600);
+      await fh.close();
+      break;
+    } catch (err) {
+      if ((err as NodeJS.ErrnoException).code !== "EEXIST") throw err;
+      try {
+        if (Date.now() - (await stat(lock)).mtimeMs > 30_000) await unlink(lock);
+      } catch {
+        /* a trava sumiu entre as chamadas: tentar de novo */
+      }
+      if (Date.now() > deadline) throw new Error("arquivo de tokens ocupado (trava)");
+      await new Promise((r) => setTimeout(r, 25 + Math.random() * 50));
+    }
+  }
+  try {
+    const data = await readTokenFile(path);
+    const result = mutate(data);
+    await writeTokenFile(path, data);
+    return result;
+  } finally {
+    await unlink(lock).catch(() => undefined);
+  }
+}
+
 export type Principal = { id: string; name: string; scope: "read" };
 
 /**
@@ -59,7 +92,7 @@ export type Principal = { id: string; name: string; scope: "read" };
  */
 export class TokenStore {
   private byId = new Map<string, TokenRecord>();
-  private mtimeMs = -1;
+  private signature = "";
   private checkedAt = 0;
   private loading: Promise<void> | null = null;
 
@@ -83,14 +116,17 @@ export class TokenStore {
   private async load(): Promise<void> {
     const path = this.path!;
     try {
+      // Inode + mtime + tamanho: a troca atomica (rename) cria um inode novo e e sempre percebida,
+      // inclusive com o diretorio montado somente leitura no conteiner.
       const st = await stat(path);
-      if (st.mtimeMs === this.mtimeMs) return;
+      const sig = `${st.ino}:${st.mtimeMs}:${st.size}`;
+      if (sig === this.signature) return;
       const f = await readTokenFile(path);
       this.byId = new Map(f.tokens.map((t) => [t.id, t]));
-      this.mtimeMs = st.mtimeMs;
+      this.signature = sig;
     } catch {
       this.byId = new Map();
-      this.mtimeMs = -1;
+      this.signature = "";
     }
   }
 

@@ -1,6 +1,6 @@
 # M4 — HomeLab Development Platform
 
-**Estado:** M4.0 **APROVADO** (ADR-008 aceita) · M4.1 **APROVADO** · M4.2 **APROVADO** · M4.3 **APROVADO** · M4.4 **CONCLUÍDO** em 01/12/2026 (implantação final `9575d96`) · M4.5 **IMPLEMENTADO LOCALMENTE**, em revisão (não implantado) · **Data:** 27/11/2026 · Branch `feat/m4-development-platform`
+**Estado:** M4.0 **APROVADO** (ADR-008 aceita) · M4.1 **APROVADO** · M4.2 **APROVADO** · M4.3 **APROVADO** · M4.4 **CONCLUÍDO** em 01/12/2026 (implantação final `9575d96`) · M4.5 **núcleo aprovado**; ajustes e preparação da implantação em revisão (não implantado) · **Data:** 27/11/2026 · Branch `feat/m4-development-platform`
 
 O M4 transforma o HomeLab numa plataforma de desenvolvimento. O primeiro produto é o **HomeLab Control**: uma API própria, **somente leitura** no início, e uma interface web que mostram o estado do servidor (host, contêineres, monitores e backup). A API nasce com contratos versionados, pensando no **WristOps**, um cliente futuro que vai consumi-la.
 
@@ -312,3 +312,42 @@ Rollback disponível para `homelab-control:d27f73b8e0ff`.
 - TLS (ADR-010);
 - exposição na LAN;
 - decisão de rede para o WristOps.
+
+### M4.5: ajustes da revisão e preparação da implantação (01/12/2026). NÃO implantado
+
+| Ajuste pedido | Como ficou |
+|---|---|
+| Diretório exclusivo de tokens, somente leitura | `./tokens` (dono uid 1000, `0700`) montado `:ro` em `/etc/homelab-control/tokens`. A API detecta a troca pela assinatura inode+mtime+tamanho, então a substituição atômica (rename) é sempre percebida |
+| CLI serializada | Trava exclusiva `tokens.json.lock`, com leitura, alteração e gravação dentro dela; trava órfã (> 30 s) é descartada. Teste: 12 criações simultâneas, e depois 6 criações + 6 revogações simultâneas, sem perda |
+| Rate limit atrás do nginx | O gateway **sobrescreve** `X-Forwarded-For` com o endereço real (e limpa `X-Real-IP`/`Forwarded`). A API confia **só** no IP fixo do gateway (`10.88.0.2`); de outro remetente, o cabeçalho é ignorado |
+| Tentativas inválidas sem bloquear legítimos | O token é verificado primeiro: um token válido nunca é barrado por falhas alheias; só quem erra recebe 429 depois do limite |
+| Painel sem consultas na tela de autenticação | Sem token ou com token recusado: o polling consulta só o `/api/health`, os dados protegidos são **apagados** da memória e o token sai do `sessionStorage`. E2E: nenhuma requisição a `/api/v1` durante um ciclo inteiro (15 s) |
+| Healthcheck independente | `/api/health` fora de autenticação **e** de rate limit |
+| HTTP na rede `monitoring` só para o health | Listeners do gateway presos à interface certa: `*:8088` responde só `GET /api/health` (Kuma; URL inalterada); painel e API ficam em `10.88.1.2:8087`, só para o host (porta publicada `127.0.0.1:8088`, túnel SSH); as pontes Docker e Kuma ficam em `10.88.0.2:8081/8082`, só na rede interna; a saúde do gateway fica em `127.0.0.1:8080` |
+
+**Compose:**
+- sub-redes fixas: `control_internal` 10.88.0.0/29 (sem IP do host) e `control_edge` 10.88.1.0/29;
+- IPs fixos: gateway em `10.88.0.2` e `10.88.1.2`, Control em `10.88.0.3`;
+- a porta publicada continua `127.0.0.1:8088`.
+
+**Deploy (`homelab-control-deploy.sh`):**
+- **Subida:**
+  - recria só o projeto `control`, porque as redes mudaram de sub-rede;
+  - cria o diretório de tokens;
+  - exige `tokens.mjs` na imagem.
+- **Validação:**
+  - cria um **token de validação temporário** num contêiner efêmero (sem rede, raiz somente leitura, uid 1000);
+  - o valor só passa ao `curl` por arquivo de configuração, nunca na linha de comando nem no log;
+  - confere 401 sem token e 200 com token nos cinco endpoints de dados, e o health público;
+  - do Kuma: o health dá 200; a API, outros caminhos e parâmetros dão 403; as portas 8087, 8081, 8082, 8080 e o Control direto ficam inalcançáveis;
+  - repete as provas de isolamento anteriores.
+- **Rollback:** o token de validação é **revogado** no fim e também no rollback, que restaura a configuração e volta à imagem anterior.
+- **Depois do deploy:** o script mostra o comando para criar o token do painel (exibido uma única vez, numa janela visível).
+
+**Testes:** 106 Vitest, 15 E2E e 67 Linux (sandbox).
+
+**Validado só na implantação:**
+- `nginx -t` com os listeners por IP;
+- a origem `10.88.1.1` da porta publicada (`docker-proxy`).
+
+Em qualquer falha, o deploy reverte sozinho.

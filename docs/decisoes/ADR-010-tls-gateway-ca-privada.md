@@ -1,6 +1,6 @@
 # ADR-010 — Transporte criptografado: TLS no control-gateway com CA privada
 
-**Data:** 01/12/2026 · **Estado:** Proposta (M4.5; implantação depende de autorização)
+**Data:** 01/12/2026 · **Estado:** Aceita como **direção técnica futura**. A implantação do HTTPS e a abertura na LAN ficam **adiadas** até a conectividade dos dispositivos móveis ser resolvida. Até lá, o acesso é só pelo túnel SSH.
 
 ## Contexto
 - O M4.5 introduziu tokens Bearer. Pela ADR-008, um token não pode trafegar em HTTP aberto, então TLS é pré-requisito de qualquer acesso que não seja o túnel SSH.

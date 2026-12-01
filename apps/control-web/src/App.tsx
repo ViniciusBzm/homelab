@@ -3,15 +3,15 @@ import { IconRefresh, IconShield } from "./icons";
 import { BackupPanel, ContainersPanel, HostPanel, IssuesPanel, MonitorsPanel } from "./panels";
 import { Badge, Dot } from "./ui";
 import { useDashboard } from "./useDashboard";
-import { getToken, setToken } from "./api";
+import { setToken } from "./api";
 import { TokenGate } from "./TokenGate";
 
 const HERO_RING = { ok: "ring-ok/30 from-ok/10", warn: "ring-warn/30 from-warn/10", bad: "ring-bad/40 from-bad/12", info: "ring-info/30 from-info/10", mute: "ring-ink-600 from-ink-800/40" } as const;
 
 export function App() {
-  const { state, now, nextAt, refresh, needsToken } = useDashboard();
-  // Sem token valido, nenhum dado e exibido (nem o ultimo recebido): so a entrada do token.
-  if (needsToken) return <TokenGate rejected={getToken() !== null} onSubmit={() => void refresh()} />;
+  const { state, now, nextAt, refresh, needsToken, rejected, unlock } = useDashboard();
+  // Sem token valido: so a entrada do token; consultas protegidas suspensas e dados anteriores apagados.
+  if (needsToken) return <TokenGate rejected={rejected} onSubmit={unlock} />;
   const summary = state.summary;
   const view = overallView(summary.last?.data, summary.failure !== null, summary.receivedAt === null ? null : Math.floor((now - summary.receivedAt) / 1000));
   const refreshing = Object.values(state).some((s) => s.loading);
